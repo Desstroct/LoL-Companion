@@ -211,16 +211,26 @@ export class ItemBuilds {
 	 * Extract the best full build from the `build-itemset` API data.
 	 *
 	 * Strategy:
-	 * 1. Full build (6 items with boots): pick from `itemBootSet6` by most played
-	 *    → when style is provided, prefer the most-played entry of that type
-	 *    → fallback to building slot-by-slot from `itemSet1..5` + boots
-	 * 2. Starting items: inferred from build path + lane (API doesn't provide them explicitly)
+	 * 1. Full build: try `itemBootSet6`, then `itemSet5` (core items), then slot-by-slot
+	 *    → when style is provided, prefer the highest-WR entry of that type
+	 * 2. Sanitize: replace removed tier-2 boot IDs with basic Boots (1001)
+	 * 3. Starting items: inferred from build path + lane
 	 */
 	private extractBuild(sets: Record<string, [string, number, number][]>, style?: "ap" | "ad", lane?: string): ItemBuild | null {
 		// ── Full build (6 items with boots) ──
 		let fullBuild = style
 			? this.getBestSetForStyle(sets.itemBootSet6, 6, style)
 			: this.getBestSet(sets.itemBootSet6, 6);
+
+		// Try itemSet5 (5-item core without boots) + basic boots if itemBootSet6 is empty
+		if (fullBuild.length < 4) {
+			const coreBuild = style
+				? this.getBestSetForStyle(sets.itemSet5, 5, style)
+				: this.getBestSet(sets.itemSet5, 5);
+			if (coreBuild.length >= 4) {
+				fullBuild = coreBuild;
+			}
+		}
 
 		// Fallback: build slot-by-slot
 		if (fullBuild.length < 4) {
@@ -229,10 +239,55 @@ export class ItemBuilds {
 
 		if (fullBuild.length === 0) return null;
 
+		// ── Sanitize: replace removed tier-2 boots with basic boots ──
+		fullBuild = this.sanitizeBoots(fullBuild);
+
 		// ── Starting items: infer from build path + lane ──
 		const startingItems = this.extractStartingItems(sets, fullBuild, lane);
 
 		return { startingItems, fullBuild };
+	}
+
+	/**
+	 * Replace removed tier-2 boot IDs with basic Boots (1001).
+	 *
+	 * Since the boots rework, tier-2 boots (Mercury's Treads, Plated Steelcaps,
+	 * Berserker's Greaves, etc.) no longer exist as purchasable items — only
+	 * basic Boots (1001) remain. Mid-lane gets upgrades through a quest.
+	 *
+	 * Lolalytics data may still reference old boot IDs from accumulated games.
+	 * This method replaces the first old boot ID with 1001 and drops extras.
+	 * If the build has no boots at all, inserts 1001 as the 2nd item.
+	 */
+	private sanitizeBoots(items: number[]): number[] {
+		const BASIC_BOOTS = 1001;
+
+		// Build a set of old tier-2 boot IDs from DDragon's "into" field on Boots
+		const bootsData = dataDragon.getItem(String(BASIC_BOOTS));
+		const oldBootIds = new Set((bootsData?.into ?? []).map(Number));
+
+		let hasBoots = items.some(id => dataDragon.isBootsItem(id));
+
+		if (oldBootIds.size > 0) {
+			// Replace old boot IDs: first one → 1001, rest → removed
+			let replaced = false;
+			items = items.map(id => {
+				if (!oldBootIds.has(id)) return id;
+				if (!replaced && !hasBoots) {
+					replaced = true;
+					hasBoots = true;
+					return BASIC_BOOTS;
+				}
+				return 0; // mark for removal
+			}).filter(id => id > 0);
+		}
+
+		// Ensure basic boots are in the build if still missing
+		if (!hasBoots && items.length > 0) {
+			items.splice(Math.min(1, items.length), 0, BASIC_BOOTS);
+		}
+
+		return items;
 	}
 
 	/**
