@@ -241,6 +241,12 @@ export class SmartPick extends SingletonAction<SmartPickSettings> {
 		const localCell = session.localPlayerCellId;
 		const me = session.myTeam.find((p) => p.cellId === localCell);
 
+		// Stop updating once our pick is locked — suggestions are no longer useful
+		const isLocked = session.actions.flat().some(
+			(act) => act.actorCellId === localCell && act.type === "pick" && act.completed && act.championId > 0,
+		);
+		if (isLocked) return;
+
 		for (const a of this.actions) {
 			const role = (this.cachedRole && this.cachedRole !== "auto" ? this.cachedRole : null)
 				?? me?.assignedPosition
