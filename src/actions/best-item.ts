@@ -491,11 +491,12 @@ function detectBuildStyle(
 	if (primaryTreeId === SORCERY) return "ap";
 	if (primaryTreeId === PRECISION || primaryTreeId === RESOLVE) return "ad";
 	// Domination primary: use secondary tree as tiebreaker
+	// Resolve secondary is almost always AD (e.g. Shaco HoB + Bone Plating)
 	if (primaryTreeId === DOMINATION) {
 		if (secondaryTreeId === SORCERY) return "ap";
-		if (secondaryTreeId === PRECISION) return "ad";
+		if (secondaryTreeId === PRECISION || secondaryTreeId === RESOLVE) return "ad";
 	}
-	// Inspiration primary: use secondary tree
+	// Any other primary (Inspiration, etc.): use secondary tree
 	if (secondaryTreeId === SORCERY) return "ap";
 	if (secondaryTreeId === PRECISION || secondaryTreeId === RESOLVE) return "ad";
 

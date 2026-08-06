@@ -154,7 +154,12 @@ export class ItemBuilds {
 	 */
 	/**
 	 * Pick the highest-WR build entry matching a specific style (AP/AD).
-	 * Falls back to overall best WR if no matching entry found.
+	 *
+	 * Tries three tiers to avoid mixing AP/AD items for dual-style champions
+	 * like Shaco:
+	 *   1. Style-matching builds with the standard minGames threshold
+	 *   2. Style-matching builds with relaxed threshold (games ≥ 5)
+	 *   3. Overall best WR (last resort — only when zero builds match the style)
 	 */
 	private getBestSetForStyle(
 		entries: [string, number, number][] | undefined,
@@ -172,19 +177,33 @@ export class ItemBuilds {
 			}))
 			.filter((e) => e.items.length >= Math.max(expectedLen - 1, 4));
 
-		// Scale minimum games to filter noise while allowing WR sorting
+		// All candidates that match the requested style
+		const styleMatching = candidates
+			.filter((e) => this.classifyBuildStyle(e.items) === style);
+
+		// Tier 1: style-matching with standard minGames threshold
 		const maxGames = candidates.length > 0 ? Math.max(...candidates.map((e) => e.games)) : 0;
 		const minGames = Math.max(50, Math.min(500, Math.round(maxGames * 0.05)));
 
-		const matching = candidates
-			.filter((e) => this.classifyBuildStyle(e.items) === style && e.games >= minGames)
+		const tier1 = styleMatching
+			.filter((e) => e.games >= minGames)
 			.sort((a, b) => b.wr - a.wr || b.games - a.games);
 
-		if (matching.length > 0 && matching[0].items.length >= expectedLen) {
-			return matching[0].items;
+		if (tier1.length > 0 && tier1[0].items.length >= expectedLen) {
+			return tier1[0].items;
 		}
 
-		// No style-specific entry — fall back to overall best WR
+		// Tier 2: style-matching with relaxed threshold (any build ≥ 5 games)
+		const tier2 = styleMatching
+			.sort((a, b) => b.wr - a.wr || b.games - a.games);
+
+		if (tier2.length > 0 && tier2[0].items.length >= expectedLen) {
+			logger.warn(`Style "${style}" build used relaxed threshold (${tier2[0].games} games)`);
+			return tier2[0].items;
+		}
+
+		// Tier 3: no builds match this style at all — fall back to overall best WR
+		logger.warn(`No "${style}" builds found, falling back to overall best WR`);
 		return this.getBestSet(entries, expectedLen);
 	}
 
