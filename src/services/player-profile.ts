@@ -1,5 +1,6 @@
 import streamDeck from "@elgato/streamdeck";
 import { lcuApi } from "./lcu-api";
+import { dataDragon } from "./data-dragon";
 
 const logger = streamDeck.logger.createScope("PlayerProfile");
 
@@ -24,11 +25,24 @@ const PROFILE_TTL = 5 * 60 * 1000;
 
 interface MatchEntry {
 	gameCreation: number;
+	gameDuration: number;
 	queueId: number;
 	participants: Array<{
 		championId: number;
 		stats: { win: boolean };
 	}>;
+}
+
+/** One coaching insight derived from the player's match history. */
+export interface CoachInsight {
+	/** Short category label, e.g. "FORM", "BEST CHAMP" */
+	label: string;
+	/** The insight itself, e.g. "7W 3L last 10" */
+	value: string;
+	/** Optional secondary line */
+	detail: string;
+	/** Display color (#hex) */
+	color: string;
 }
 
 interface ChampPersonal {
@@ -47,6 +61,7 @@ interface ChampPersonal {
  */
 export class PlayerProfile {
 	private bonusByKey = new Map<string, PersonalBonus>();
+	private insights: CoachInsight[] = [];
 	private fetchedAt = 0;
 	private version = 0;
 	private refreshPromise: Promise<void> | null = null;
@@ -64,6 +79,19 @@ export class PlayerProfile {
 		return this.bonusByKey;
 	}
 
+	/**
+	 * Get coaching insights computed from recent match history.
+	 * Same staleness/refresh behavior as getBonusMap().
+	 */
+	getInsights(): CoachInsight[] {
+		if (Date.now() - this.fetchedAt > PROFILE_TTL && !this.refreshPromise) {
+			this.refreshPromise = this.refresh()
+				.catch((e) => { logger.warn(`Profile refresh failed: ${e}`); })
+				.finally(() => { this.refreshPromise = null; });
+		}
+		return this.insights;
+	}
+
 	/** Monotonic counter bumped on every successful refresh — use in cache hashes. */
 	getVersion(): number {
 		return this.version;
@@ -72,6 +100,7 @@ export class PlayerProfile {
 	/** Clear cached data (e.g. on LCU disconnect). */
 	invalidate(): void {
 		this.bonusByKey = new Map();
+		this.insights = [];
 		this.fetchedAt = 0;
 	}
 
@@ -113,9 +142,137 @@ export class PlayerProfile {
 		}
 
 		this.bonusByKey = map;
+		this.insights = this.computeInsights(matches.filter((m) => SR_QUEUES.has(m.queueId)));
 		this.fetchedAt = Date.now();
 		this.version++;
-		logger.info(`Profile refreshed: ${map.size} champions (${matches.length} recent matches)`);
+		logger.info(`Profile refreshed: ${map.size} champions, ${this.insights.length} insights (${matches.length} recent matches)`);
+	}
+
+	/**
+	 * Derive coaching insights from recent SR matches.
+	 * Each insight is skipped when the sample is too small to mean anything.
+	 */
+	private computeInsights(matches: MatchEntry[]): CoachInsight[] {
+		const GREEN = "#2ECC71", RED = "#E74C3C", YELLOW = "#F1C40F", GRAY = "#AAAAAA";
+		const out: CoachInsight[] = [];
+		if (matches.length === 0) return out;
+
+		// Chronological (oldest → newest) for sequential analysis
+		const chrono = [...matches].sort((a, b) => a.gameCreation - b.gameCreation);
+		const wins = chrono.filter((m) => m.participants?.[0]?.stats?.win).length;
+		const overallWr = Math.round((wins / chrono.length) * 100);
+
+		// ── 1. Recent form (last 10) ──
+		const last10 = chrono.slice(-10);
+		if (last10.length >= 5) {
+			const w = last10.filter((m) => m.participants?.[0]?.stats?.win).length;
+			const l = last10.length - w;
+			out.push({
+				label: "FORM",
+				value: `${w}W ${l}L`,
+				detail: `last ${last10.length} · ${overallWr}% overall`,
+				color: w > l ? GREEN : w < l ? RED : GRAY,
+			});
+		}
+
+		// ── 2/3. Best & worst champion (min 3 games) ──
+		const perChamp = new Map<number, { g: number; w: number }>();
+		for (const m of chrono) {
+			const p = m.participants?.[0];
+			if (!p) continue;
+			const e = perChamp.get(p.championId) ?? { g: 0, w: 0 };
+			e.g++;
+			if (p.stats?.win) e.w++;
+			perChamp.set(p.championId, e);
+		}
+		const champStats = [...perChamp.entries()]
+			.filter(([, e]) => e.g >= 3)
+			.map(([cid, e]) => ({ cid, g: e.g, wr: Math.round((e.w / e.g) * 100) }));
+		if (champStats.length > 0) {
+			const best = champStats.reduce((a, b) => (b.wr > a.wr ? b : a));
+			const bestName = dataDragon.getChampionByKey(String(best.cid))?.name ?? `#${best.cid}`;
+			out.push({
+				label: "BEST CHAMP",
+				value: `${bestName} ${best.wr}%`,
+				detail: `${best.g} games`,
+				color: best.wr >= 55 ? GREEN : GRAY,
+			});
+			const worst = champStats.reduce((a, b) => (b.wr < a.wr ? b : a));
+			if (worst.cid !== best.cid && worst.wr <= 45) {
+				const worstName = dataDragon.getChampionByKey(String(worst.cid))?.name ?? `#${worst.cid}`;
+				out.push({
+					label: "STRUGGLING ON",
+					value: `${worstName} ${worst.wr}%`,
+					detail: `${worst.g} games — bench it?`,
+					color: RED,
+				});
+			}
+		}
+
+		// ── 4. Tilt factor: WR in the game right after a loss ──
+		let afterLossG = 0, afterLossW = 0;
+		for (let i = 1; i < chrono.length; i++) {
+			const prev = chrono[i - 1].participants?.[0]?.stats?.win;
+			const cur = chrono[i].participants?.[0]?.stats?.win;
+			if (prev === false && cur !== undefined) {
+				afterLossG++;
+				if (cur) afterLossW++;
+			}
+		}
+		if (afterLossG >= 5) {
+			const wrAfterLoss = Math.round((afterLossW / afterLossG) * 100);
+			const delta = wrAfterLoss - overallWr;
+			out.push({
+				label: "AFTER A LOSS",
+				value: `${wrAfterLoss}% WR`,
+				detail: delta <= -8 ? `${delta}% vs normal — pause after L` : `${delta >= 0 ? "+" : ""}${delta}% vs normal`,
+				color: delta <= -8 ? RED : delta >= 5 ? GREEN : GRAY,
+			});
+		}
+
+		// ── 5. Game length: do you win short or long games? ──
+		const short = chrono.filter((m) => m.gameDuration > 0 && m.gameDuration < 28 * 60);
+		const long = chrono.filter((m) => m.gameDuration >= 32 * 60);
+		if (short.length >= 5 && long.length >= 5) {
+			const shortWr = Math.round((short.filter((m) => m.participants?.[0]?.stats?.win).length / short.length) * 100);
+			const longWr = Math.round((long.filter((m) => m.participants?.[0]?.stats?.win).length / long.length) * 100);
+			const scaler = longWr > shortWr + 8;
+			const early = shortWr > longWr + 8;
+			out.push({
+				label: "GAME LENGTH",
+				value: `<28m ${shortWr}% · 32m+ ${longWr}%`,
+				detail: scaler ? "You scale — play for late" : early ? "Close games early" : "No strong pattern",
+				color: scaler || early ? YELLOW : GRAY,
+			});
+		}
+
+		// ── 6. Time of day (best 6-hour block, min 5 games) ──
+		const blocks: Record<string, { g: number; w: number }> = {};
+		const blockLabel = (h: number) => (h < 6 ? "0-6h" : h < 12 ? "6-12h" : h < 18 ? "12-18h" : "18-24h");
+		for (const m of chrono) {
+			const h = new Date(m.gameCreation).getHours();
+			const b = blockLabel(h);
+			blocks[b] = blocks[b] ?? { g: 0, w: 0 };
+			blocks[b].g++;
+			if (m.participants?.[0]?.stats?.win) blocks[b].w++;
+		}
+		const blockStats = Object.entries(blocks)
+			.filter(([, e]) => e.g >= 5)
+			.map(([b, e]) => ({ b, g: e.g, wr: Math.round((e.w / e.g) * 100) }));
+		if (blockStats.length >= 2) {
+			const bestB = blockStats.reduce((a, b) => (b.wr > a.wr ? b : a));
+			const worstB = blockStats.reduce((a, b) => (b.wr < a.wr ? b : a));
+			if (bestB.wr - worstB.wr >= 10) {
+				out.push({
+					label: "BEST HOURS",
+					value: `${bestB.b} · ${bestB.wr}%`,
+					detail: `worst: ${worstB.b} (${worstB.wr}%)`,
+					color: GREEN,
+				});
+			}
+		}
+
+		return out;
 	}
 
 	/**

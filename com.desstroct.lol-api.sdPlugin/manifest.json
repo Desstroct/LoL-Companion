@@ -160,6 +160,31 @@
 			]
 		},
 		{
+			"Name": "Coach Insights",
+			"UUID": "com.desstroct.lol-api.coach-insights",
+			"Icon": "imgs/actions/coach-insights/icon",
+			"Tooltip": "Personal performance insights from your match history: form, best/worst champions, tilt factor, game length patterns, best hours. Rotate or press to cycle.",
+			"PropertyInspectorPath": "ui/coach-insights.html",
+			"Controllers": [
+				"Keypad",
+				"Encoder"
+			],
+			"Encoder": {
+				"layout": "layouts/coach-insights.json",
+				"TriggerDescription": {
+					"Rotate": "Cycle insights",
+					"Push": "Next insight",
+					"Touch": "Next insight"
+				}
+			},
+			"States": [
+				{
+					"Image": "imgs/actions/coach-insights/key",
+					"TitleAlignment": "middle"
+				}
+			]
+		},
+		{
 			"Name": "Comp Check",
 			"UUID": "com.desstroct.lol-api.comp-check",
 			"Icon": "imgs/actions/comp-check/icon",
