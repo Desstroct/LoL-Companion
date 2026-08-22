@@ -112,9 +112,16 @@ export class KdaTracker extends SingletonAction {
 			? (kills + assists)
 			: parseFloat(((kills + assists) / deaths).toFixed(1));
 
-		const csPerMin = gameTimeMinutes > 1.0
-			? (creepScore / gameTimeMinutes).toFixed(1)
-			: "—";
+		const csRate = gameTimeMinutes > 1.0 ? creepScore / gameTimeMinutes : null;
+		const csPerMin = csRate !== null ? csRate.toFixed(1) : "—";
+
+		// CS/min benchmark color by role (laners: 8/6, jungle: 7/5.5).
+		// Neutral for supports (no CS benchmark) and before 4 min (numbers too noisy).
+		let csColor = "#AAAAAA";
+		if (csRate !== null && gameTimeMinutes >= 4 && me.position !== "UTILITY") {
+			const [good, ok] = me.position === "JUNGLE" ? [7, 5.5] : [8, 6];
+			csColor = csRate >= good ? "#2ECC71" : csRate >= ok ? "#F1C40F" : "#E74C3C";
+		}
 
 		const gold = allData.activePlayer?.currentGold ?? 0;
 		const goldStr = gold >= 1000 ? `${(gold / 1000).toFixed(1)}k` : `${gold}`;
@@ -139,7 +146,7 @@ export class KdaTracker extends SingletonAction {
 				await a.setFeedback({
 					champ_icon: champIcon ?? "",
 					kda_line: kdaLine,
-					cs_line: csLine,
+					cs_line: { value: csLine, color: csColor },
 					gold_text: `${kp}% KP · ${Math.round(wardScore)} vis`,
 					kda_bar: { value: kdaBarValue, bar_fill_c: barColor },
 					ratio_text: kdaRatio,
