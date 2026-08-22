@@ -19,13 +19,14 @@ import { dataDragon } from "../services/data-dragon";
 import { championStats, ChampionStats } from "../services/champion-stats";
 import { getChampionIcon, prefetchChampionIcons } from "../services/lol-icons";
 import { findEnemyLaner, getUnavailableAliases } from "../services/champ-select-utils";
+import { playerProfile } from "../services/player-profile";
 
 const logger = streamDeck.logger.createScope("SmartPick");
 
 interface SmartPickState {
 	viewIndex: number;
 	lastHash: string;
-	lastPicks: { alias: string; name: string; score: number; details: string }[];
+	lastPicks: { alias: string; name: string; score: number; details: string; comfort?: boolean }[];
 	lastInfo: string;
 }
 
@@ -146,7 +147,9 @@ export class SmartPick extends SingletonAction<SmartPickSettings> {
 				const pick = state.lastPicks[idx];
 				const wrColor = pick.score >= 54 ? "#2ECC71" : pick.score >= 50 ? "#F1C40F" : "#E74C3C";
 				const icon = await getChampionIcon(pick.alias);
-				const shortName = pick.name.length > 9 ? pick.name.slice(0, 8) + "…" : pick.name;
+				const star = pick.comfort ? "★" : "";
+				const maxLen = pick.comfort ? 8 : 9;
+				const shortName = star + (pick.name.length > maxLen ? pick.name.slice(0, maxLen - 1) + "…" : pick.name);
 				return {
 					icon: icon ?? "",
 					name: shortName,
@@ -304,7 +307,10 @@ export class SmartPick extends SingletonAction<SmartPickSettings> {
 			enemyAliases = lockedEnemyChamps.map((c) => ChampionStats.toLolalytics(c.id));
 		}
 
-		const hash = `smart:${enemyAliases.join(",")}:${allyChampionKeys.sort().join(",")}`;
+		// Personal data (mastery + recent WR) — triggers background refresh when stale
+		const personalBonuses = playerProfile.getBonusMap();
+
+		const hash = `smart:${enemyAliases.join(",")}:${allyChampionKeys.sort().join(",")}:p${playerProfile.getVersion()}`;
 		if (hash === state.lastHash) {
 			if (a.isDial()) await this.renderDialPick(a, state);
 			return;
@@ -322,11 +328,12 @@ export class SmartPick extends SingletonAction<SmartPickSettings> {
 		}
 
 		try {
-			// Combined score: counter WR vs enemy(ies) + ally synergy bonus
+			// Combined score: counter WR vs enemy(ies) + ally synergy + personal bonus
 			const allPicks = await championStats.getBestOverallPick(
 				enemyAliases,
 				lane,
 				allyChampionKeys.length > 0 ? allyChampionKeys : undefined,
+				personalBonuses.size > 0 ? personalBonuses : undefined,
 			);
 
 			const unavailable = getUnavailableAliases(session);
@@ -356,7 +363,8 @@ export class SmartPick extends SingletonAction<SmartPickSettings> {
 				const best = picks[0];
 				const bestIcon = await getChampionIcon(best.alias);
 				if (bestIcon) await a.setImage(bestIcon);
-				await a.setTitle(`${getTier(best.score)} ${best.name}\n${best.score.toFixed(1)}%`);
+				const star = best.comfort ? "★" : "";
+				await a.setTitle(`${getTier(best.score)} ${star}${best.name}\n${best.score.toFixed(1)}%`);
 			}
 		} catch (e) {
 			logger.error(`Smart Pick error: ${e}`);

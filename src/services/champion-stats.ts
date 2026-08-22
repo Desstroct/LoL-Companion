@@ -2,6 +2,7 @@ import streamDeck from "@elgato/streamdeck";
 import { dataDragon } from "./data-dragon";
 import { throttledFetch } from "./lolalytics-throttle";
 import { DiskCache } from "./disk-cache";
+import { UNKNOWN_CHAMPION_PENALTY } from "./player-profile";
 
 const logger = streamDeck.logger.createScope("ChampionStats");
 
@@ -137,19 +138,23 @@ export class ChampionStats {
 	/**
 	 * Get the best overall pick considering multiple enemy champions AND ally synergy.
 	 * Scores each potential pick by:
-	 *   - Counter score (60%): average inverted WR against all enemy champions
-	 *   - Synergy score (40%): team composition balance (damage type, role diversity)
+	 *   - Counter score: average inverted WR against all enemy champions
+	 *   - Synergy bonus: team composition balance (damage type, role diversity), ±5
+	 *   - Personal bonus: player's mastery + recent WR on the champion, ±3
+	 *     (champions absent from the map get UNKNOWN_CHAMPION_PENALTY)
 	 *
 	 * @param enemyAliases - Lolalytics aliases of enemy champions
 	 * @param allyChampionKeys - Data Dragon keys (numeric IDs) of ally champions
 	 * @param lane - Lolalytics lane string
+	 * @param personalBonuses - Map of DDragon champion key → PersonalBonus (from playerProfile)
 	 */
 	async getBestOverallPick(
 		enemyAliases: string[],
 		lane: string,
 		allyChampionKeys?: string[],
+		personalBonuses?: Map<string, { bonus: number; comfort: boolean }>,
 		tier = "emerald_plus",
-	): Promise<{ alias: string; name: string; score: number; details: string }[]> {
+	): Promise<{ alias: string; name: string; score: number; details: string; comfort?: boolean }[]> {
 		if (enemyAliases.length === 0) return [];
 
 		// Fetch matchup data for each enemy
@@ -182,7 +187,7 @@ export class ChampionStats {
 			? this.buildTeamProfile(allyChampionKeys)
 			: null;
 
-		// Score = weighted combination of counter and synergy
+		// Score = counter score + synergy bonus (±5) + personal bonus (±3)
 		const results = [...allMatchups.entries()]
 			.filter(([_, v]) => v.count >= 1) // Must have data vs at least one enemy
 			.map(([alias, v]) => {
@@ -193,16 +198,32 @@ export class ChampionStats {
 					synergyBonus = this.computeSynergyBonus(alias, allyProfile);
 				}
 
-				// Weighted: 60% counter, 40% synergy (synergy is ±5 points max)
-				const finalScore = counterScore + synergyBonus;
+				// Personal bonus: mastery + recent personal WR on this champion
+				let personalBonus = 0;
+				let comfort = false;
+				if (personalBonuses && personalBonuses.size > 0) {
+					const key = dataDragon.getChampionByName(v.name)?.key;
+					const personal = key ? personalBonuses.get(key) : undefined;
+					if (personal) {
+						personalBonus = personal.bonus;
+						comfort = personal.comfort;
+					} else {
+						personalBonus = UNKNOWN_CHAMPION_PENALTY;
+					}
+				}
+
+				const finalScore = counterScore + synergyBonus + personalBonus;
+
+				const parts = [`ctr ${counterScore.toFixed(1)}%`];
+				if (allyProfile) parts.push(`syn ${synergyBonus >= 0 ? "+" : ""}${synergyBonus.toFixed(1)}`);
+				if (personalBonuses && personalBonuses.size > 0) parts.push(`you ${personalBonus >= 0 ? "+" : ""}${personalBonus.toFixed(1)}`);
 
 				return {
 					alias,
 					name: v.name,
 					score: +finalScore.toFixed(2),
-					details: allyProfile
-						? `ctr ${counterScore.toFixed(1)}% syn ${synergyBonus >= 0 ? "+" : ""}${synergyBonus.toFixed(1)}`
-						: `avg ${counterScore.toFixed(1)}%`,
+					details: parts.length > 1 ? parts.join(" ") : `avg ${counterScore.toFixed(1)}%`,
+					comfort,
 				};
 			})
 			.sort((a, b) => b.score - a.score);

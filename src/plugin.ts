@@ -66,6 +66,7 @@ import { dataDragon } from "./services/data-dragon";
 import { championStats } from "./services/champion-stats";
 import { itemBuilds } from "./services/item-builds";
 import { runeData } from "./services/rune-data";
+import { playerProfile } from "./services/player-profile";
 
 streamDeck.logger.setLevel("info");
 
@@ -119,6 +120,8 @@ async function init() {
 			logger.info(`League Client connected (port ${creds.port})`);
 		} else {
 			logger.info("League Client disconnected");
+			// Player data is account-specific — drop it in case another account logs in
+			playerProfile.invalidate();
 		}
 	});
 
