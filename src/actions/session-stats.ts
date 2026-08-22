@@ -259,8 +259,11 @@ export class SessionStats extends SingletonAction<SessionStatsSettings> {
 			// Calculate streak from match history (scoped to session)
 			const queueId = queueKey === "RANKED_SOLO_5x5" ? 420 : 440;
 			const streak = this.calculateStreak(matches, queueId, state.sessionStart);
+			// Tilt guard: 3+ losses in a row — nudge the player to take a break
+			const tilted = streak <= -3;
 			let streakStr = "";
 			if (streak > 0) streakStr = `🔥 ${streak}W`;
+			else if (tilted) streakStr = `💀 ${Math.abs(streak)}L — Break?`;
 			else if (streak < 0) streakStr = `💀 ${Math.abs(streak)}L`;
 
 			// Most-played champion + avg KDA this session
@@ -281,7 +284,7 @@ export class SessionStats extends SingletonAction<SessionStatsSettings> {
 			const streakColor = streak > 0 ? GREEN : streak < 0 ? RED : "#888888";
 			if (a.isDial()) {
 				await a.setFeedback({
-					title: `${qLabel} · ${tierLabel} ${entry.division}`,
+					title: tilted ? `⚠ ${qLabel} · ${tierLabel} ${entry.division}` : `${qLabel} · ${tierLabel} ${entry.division}`,
 					record_text: totalGames > 0
 						? `${sessionWins}W ${sessionLosses}L (${sessionWR}%)`
 						: "No games yet",
