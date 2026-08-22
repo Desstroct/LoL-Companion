@@ -383,7 +383,7 @@ export class BestItem extends SingletonAction {
 				: 100;
 
 			// Component names — shown in browse mode instead of redundant cost info
-			const componentStr = getComponentDisplay(displayItemId);
+			let componentStr = getComponentDisplay(displayItemId);
 
 			// Status text
 			let statusText: string;
@@ -395,9 +395,18 @@ export class BestItem extends SingletonAction {
 				statusText = "BUY NOW!";
 				barColor = "#2ECC71";
 			} else if (isNextToBuy) {
-				const needed = itemCost - playerGold;
-				statusText = `Need ${formatGold(needed)}g`;
-				barColor = "#F1C40F";
+				// Can't afford the full item — recommend the best component
+				// purchasable right now (the real "what do I buy on this recall")
+				const comp = bestAffordableComponent(displayItemId, playerGold, playerItemIds);
+				if (comp) {
+					statusText = `Now: ${truncate(comp.name, 11)} ${formatGold(comp.cost)}g`;
+					barColor = "#3498DB";
+					componentStr = `Now: ${truncate(comp.name, 14)}`;
+				} else {
+					const needed = itemCost - playerGold;
+					statusText = `Need ${formatGold(needed)}g`;
+					barColor = "#F1C40F";
+				}
 			} else {
 				statusText = componentStr || `${formatGold(itemCost)}g`;
 				barColor = "#888888";
@@ -452,6 +461,49 @@ function detectEnemyDamageType(enemies: GamePlayer[]): "ap" | "ad" | null {
 	if (ap >= ad * 1.5) return "ap";
 	if (ad >= ap * 1.5) return "ad";
 	return null;
+}
+
+/**
+ * Find the most expensive component of the target item (recursively) that
+ * the player can afford right now and doesn't already own.
+ *
+ * This is the real "what do I buy on this recall" answer when the full
+ * item is out of gold reach — buying the biggest component is almost
+ * always gold-efficient (stats now + build path progress).
+ */
+function bestAffordableComponent(
+	itemId: number,
+	gold: number,
+	playerItemIds: Set<number>,
+): { id: number; name: string; cost: number } | null {
+	const visited = new Set<number>();
+	let best: { id: number; name: string; cost: number } | null = null;
+
+	const walk = (id: number): void => {
+		if (visited.has(id)) return;
+		visited.add(id);
+		const item = dataDragon.getItem(String(id));
+		if (!item) return;
+		for (const compIdStr of item.from ?? []) {
+			const compId = Number(compIdStr);
+			if (isNaN(compId)) continue;
+			const comp = dataDragon.getItem(compIdStr);
+			if (!comp) continue;
+			if (
+				!playerItemIds.has(compId) &&
+				comp.gold.purchasable &&
+				comp.gold.total > 0 &&
+				comp.gold.total <= gold &&
+				(!best || comp.gold.total > best.cost)
+			) {
+				best = { id: compId, name: comp.name, cost: comp.gold.total };
+			}
+			walk(compId);
+		}
+	};
+
+	walk(itemId);
+	return best;
 }
 
 /** Swap the boots slot to counter the enemy's dominant damage type. */
@@ -607,8 +659,14 @@ function composeItemKey(
 		statusText = 'BUY NOW!';
 		statusColor = GREEN;
 	} else if (isNextToBuy) {
-		statusText = `Need ${formatGold(itemCost - playerGold)}g`;
-		statusColor = GOLD_C;
+		// componentStr carries "Now: <component>" when a component is affordable
+		if (componentStr.startsWith("Now: ")) {
+			statusText = componentStr;
+			statusColor = '#3498DB';
+		} else {
+			statusText = `Need ${formatGold(itemCost - playerGold)}g`;
+			statusColor = GOLD_C;
+		}
 	} else {
 		statusText = componentStr || `${formatGold(itemCost)}g`;
 		statusColor = '#AAAAAA';
