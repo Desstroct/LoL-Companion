@@ -211,18 +211,27 @@ export class ItemBuilds {
 	 * Extract the best full build from the `build-itemset` API data.
 	 *
 	 * Strategy:
-	 * 1. Full build: try `itemBootSet6`, then `itemSet5` (core items), then slot-by-slot
+	 * 1. Full build: try the largest itemBootSet available (6 → 5 → 4, boots
+	 *    included), then `itemSet5` (core without boots), then slot-by-slot
 	 *    → when style is provided, prefer the highest-WR entry of that type
+	 *    Since the boots rework (patch 16.15+), Lolalytics caps at itemBootSet5
+	 *    because builds are 5 items + basic Boots.
 	 * 2. Sanitize: replace removed tier-2 boot IDs with basic Boots (1001)
 	 * 3. Starting items: inferred from build path + lane
 	 */
 	private extractBuild(sets: Record<string, [string, number, number][]>, style?: "ap" | "ad", lane?: string): ItemBuild | null {
-		// ── Full build (6 items with boots) ──
-		let fullBuild = style
-			? this.getBestSetForStyle(sets.itemBootSet6, 6, style)
-			: this.getBestSet(sets.itemBootSet6, 6);
+		// ── Full build: largest boots-inclusive set available ──
+		let fullBuild: number[] = [];
+		for (const size of [6, 5, 4]) {
+			const entries = sets[`itemBootSet${size}`];
+			if (!entries || entries.length === 0) continue;
+			fullBuild = style
+				? this.getBestSetForStyle(entries, size, style)
+				: this.getBestSet(entries, size);
+			if (fullBuild.length >= 4) break;
+		}
 
-		// Try itemSet5 (5-item core without boots) + basic boots if itemBootSet6 is empty
+		// Try itemSet5 (5-item core without boots) if no boots-inclusive set worked
 		if (fullBuild.length < 4) {
 			const coreBuild = style
 				? this.getBestSetForStyle(sets.itemSet5, 5, style)
