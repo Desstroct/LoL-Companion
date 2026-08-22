@@ -1,0 +1,50 @@
+{
+	"$schema": "https://schemas.elgato.com/streamdeck/plugins/layout.json",
+	"id": "lane-intel",
+	"items": [
+		{
+			"key": "champ_icon",
+			"type": "pixmap",
+			"rect": [4, 10, 72, 72]
+		},
+		{
+			"key": "title",
+			"type": "text",
+			"rect": [82, 0, 118, 18],
+			"font": { "size": 12, "weight": 600 },
+			"alignment": "left",
+			"color": "#E74C3C"
+		},
+		{
+			"key": "level_text",
+			"type": "text",
+			"rect": [82, 18, 118, 22],
+			"font": { "size": 15, "weight": 700 },
+			"alignment": "left"
+		},
+		{
+			"key": "items_text",
+			"type": "text",
+			"rect": [82, 40, 118, 18],
+			"font": { "size": 11, "weight": 600 },
+			"alignment": "left",
+			"color": "#FFD700"
+		},
+		{
+			"key": "value_bar",
+			"type": "bar",
+			"rect": [82, 60, 108, 12],
+			"range": { "min": 0, "max": 100 },
+			"value": 50,
+			"bar_fill_c": "#2ECC71",
+			"bar_bg_c": "#8B2E2E"
+		},
+		{
+			"key": "spike_text",
+			"type": "text",
+			"rect": [82, 74, 118, 20],
+			"font": { "size": 12, "weight": 600 },
+			"alignment": "left"
+		}
+	]
+}
