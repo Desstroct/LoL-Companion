@@ -232,6 +232,14 @@ export class ChampionStats {
 	}
 
 	/**
+	 * Public team composition analysis (used by Comp Check).
+	 * Keys are DDragon numeric champion keys ("266").
+	 */
+	analyzeComp(championKeys: string[]): TeamProfile {
+		return this.buildTeamProfile(championKeys);
+	}
+
+	/**
 	 * Build a team profile from ally champion keys for synergy analysis.
 	 */
 	private buildTeamProfile(allyKeys: string[]): TeamProfile {
@@ -519,7 +527,7 @@ interface LolalyticCounterResponse {
 	response?: { valid: boolean; duration: number };
 }
 
-interface TeamProfile {
+export interface TeamProfile {
 	apCount: number;
 	adCount: number;
 	avgDefense: number;

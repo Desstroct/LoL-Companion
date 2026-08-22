@@ -1,0 +1,44 @@
+{
+	"$schema": "https://schemas.elgato.com/streamdeck/plugins/layout.json",
+	"id": "comp-check",
+	"items": [
+		{
+			"key": "title",
+			"type": "text",
+			"rect": [4, 0, 192, 18],
+			"font": { "size": 12, "weight": 600 },
+			"alignment": "left",
+			"color": "#3498DB"
+		},
+		{
+			"key": "ally_text",
+			"type": "text",
+			"rect": [4, 20, 192, 20],
+			"font": { "size": 13, "weight": 600 },
+			"alignment": "left"
+		},
+		{
+			"key": "enemy_text",
+			"type": "text",
+			"rect": [4, 40, 192, 20],
+			"font": { "size": 13, "weight": 600 },
+			"alignment": "left"
+		},
+		{
+			"key": "advice_text",
+			"type": "text",
+			"rect": [4, 60, 192, 22],
+			"font": { "size": 14, "weight": 700 },
+			"alignment": "left"
+		},
+		{
+			"key": "dmg_bar",
+			"type": "bar",
+			"rect": [4, 86, 192, 10],
+			"range": { "min": 0, "max": 100 },
+			"value": 50,
+			"bar_fill_c": "#E74C3C",
+			"bar_bg_c": "#3457D5"
+		}
+	]
+}

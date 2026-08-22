@@ -160,6 +160,30 @@
 			]
 		},
 		{
+			"Name": "Comp Check",
+			"UUID": "com.desstroct.lol-api.comp-check",
+			"Icon": "imgs/actions/comp-check/icon",
+			"Tooltip": "Analyzes both team compositions: AP/AD damage split, frontline presence, and itemization advice (stack armor/MR). Works in champ select and in game.",
+			"PropertyInspectorPath": "ui/comp-check.html",
+			"Controllers": [
+				"Keypad",
+				"Encoder"
+			],
+			"Encoder": {
+				"layout": "layouts/comp-check.json",
+				"TriggerDescription": {
+					"Push": "Refresh",
+					"Touch": "Refresh"
+				}
+			},
+			"States": [
+				{
+					"Image": "imgs/actions/comp-check/key",
+					"TitleAlignment": "middle"
+				}
+			]
+		},
+		{
 			"Name": "Lane Intel",
 			"UUID": "com.desstroct.lol-api.lane-intel",
 			"Icon": "imgs/actions/lane-intel/icon",

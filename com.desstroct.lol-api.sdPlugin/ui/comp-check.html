@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="utf-8" />
+    <title>Comp Check</title>
+    <link rel="stylesheet" href="common.css" />
+    <script src="https://sdpi-components.dev/releases/v4/sdpi-components.js"></script>
+</head>
+<body>
+    <div class="lol-panel">
+        <div class="lol-panel__header">
+            <div class="lol-panel__badge">CC</div>
+            <div>
+                <div class="lol-panel__title">Comp Check</div>
+                <div class="lol-panel__subtitle">Team composition analysis</div>
+            </div>
+        </div>
+    </div>
+
+    <div class="ctrl-section">
+        <div class="ctrl-section__title">Display</div>
+        <div class="ctrl-row">
+            <span class="ctrl-row__key">You / Foe</span>
+            <span class="ctrl-row__val">AP/AD damage split per team (🛡 = has frontline)</span>
+        </div>
+        <div class="ctrl-row">
+            <span class="ctrl-row__key">Advice</span>
+            <span class="ctrl-row__val">Stack armor/MR, missing frontline, all-AD warning</span>
+        </div>
+        <div class="ctrl-row">
+            <span class="ctrl-row__key">Bar</span>
+            <span class="ctrl-row__val">Enemy damage profile: red = AD share, blue = AP</span>
+        </div>
+    </div>
+
+    <div class="lol-footer">Works in champ select (draft) and in game (final comps)</div>
+</body>
+</html>
