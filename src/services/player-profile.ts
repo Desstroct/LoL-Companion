@@ -1,6 +1,7 @@
 import streamDeck from "@elgato/streamdeck";
 import { lcuApi } from "./lcu-api";
 import { dataDragon } from "./data-dragon";
+import { DiskCache } from "./disk-cache";
 
 const logger = streamDeck.logger.createScope("PlayerProfile");
 
@@ -24,6 +25,7 @@ const SR_QUEUES = new Set([400, 420, 430, 440, 490]);
 const PROFILE_TTL = 5 * 60 * 1000;
 
 interface MatchEntry {
+	gameId: number;
 	gameCreation: number;
 	gameDuration: number;
 	queueId: number;
@@ -51,6 +53,22 @@ interface ChampPersonal {
 	recentWins: number;
 }
 
+/** Per-game matchup record persisted to disk (games never change). */
+interface GameRecord {
+	win: boolean;
+	/** DDragon numeric keys of all enemy champions in that game */
+	enemyChampionIds: number[];
+}
+
+/** Aggregated personal record against one enemy champion. */
+export interface EnemyRecord {
+	games: number;
+	wins: number;
+}
+
+/** Max full-game detail fetches per refresh (LCU is local but be polite). */
+const MAX_DETAIL_FETCHES = 10;
+
 /**
  * Aggregates the player's own champion data from the LCU:
  *   - Champion mastery points (top 100 champions)
@@ -62,9 +80,12 @@ interface ChampPersonal {
 export class PlayerProfile {
 	private bonusByKey = new Map<string, PersonalBonus>();
 	private insights: CoachInsight[] = [];
+	private enemyRecords = new Map<string, EnemyRecord>();
 	private fetchedAt = 0;
 	private version = 0;
 	private refreshPromise: Promise<void> | null = null;
+	/** gameId → matchup record; games are immutable so the TTL is long */
+	private gameCache = new DiskCache<GameRecord>("matchup-memory.json", 90 * 24 * 60 * 60 * 1000, 300);
 
 	/**
 	 * Get the personal bonus map keyed by DDragon champion key ("266").
@@ -97,11 +118,31 @@ export class PlayerProfile {
 		return this.version;
 	}
 
+	/**
+	 * Personal record vs enemy champions (key = DDragon champion key).
+	 * "games/wins when this champion was on the enemy team" — built from
+	 * disk-cached full game details of recent SR matches.
+	 */
+	getEnemyRecordMap(): Map<string, EnemyRecord> {
+		if (Date.now() - this.fetchedAt > PROFILE_TTL && !this.refreshPromise) {
+			this.refreshPromise = this.refresh()
+				.catch((e) => { logger.warn(`Profile refresh failed: ${e}`); })
+				.finally(() => { this.refreshPromise = null; });
+		}
+		return this.enemyRecords;
+	}
+
 	/** Clear cached data (e.g. on LCU disconnect). */
 	invalidate(): void {
 		this.bonusByKey = new Map();
 		this.insights = [];
+		this.enemyRecords = new Map();
 		this.fetchedAt = 0;
+	}
+
+	/** Flush the matchup disk cache (call on shutdown). */
+	async flushCache(): Promise<void> {
+		await this.gameCache.flush();
 	}
 
 	private async refresh(): Promise<void> {
@@ -141,11 +182,81 @@ export class PlayerProfile {
 			map.set(key, this.computeBonus(d));
 		}
 
+		const srMatches = matches.filter((m) => SR_QUEUES.has(m.queueId));
+
+		// Matchup memory must be built before insights (NEMESIS/PREY use it)
+		this.enemyRecords = await this.buildEnemyRecords(srMatches, summoner.puuid);
+
 		this.bonusByKey = map;
-		this.insights = this.computeInsights(matches.filter((m) => SR_QUEUES.has(m.queueId)));
+		this.insights = this.computeInsights(srMatches);
 		this.fetchedAt = Date.now();
 		this.version++;
-		logger.info(`Profile refreshed: ${map.size} champions, ${this.insights.length} insights (${matches.length} recent matches)`);
+		logger.info(`Profile refreshed: ${map.size} champions, ${this.insights.length} insights, ${this.enemyRecords.size} enemy records (${matches.length} recent matches)`);
+	}
+
+	/**
+	 * Build the personal record vs enemy champions from full game details.
+	 * Each game's detail is fetched once ever (disk-cached by gameId);
+	 * at most MAX_DETAIL_FETCHES new games are fetched per refresh, so the
+	 * memory fills up over a few refreshes without hammering the LCU.
+	 */
+	private async buildEnemyRecords(matches: MatchEntry[], myPuuid: string): Promise<Map<string, EnemyRecord>> {
+		let fetches = 0;
+		const records: GameRecord[] = [];
+
+		for (const m of matches) {
+			if (!m.gameId) continue;
+			const key = String(m.gameId);
+			const cached = await this.gameCache.getRaw(key); // games are immutable — ignore TTL
+			if (cached) {
+				records.push(cached.data);
+				continue;
+			}
+			if (fetches >= MAX_DETAIL_FETCHES) continue;
+			fetches++;
+			try {
+				const rec = await this.fetchGameRecord(m.gameId, myPuuid);
+				if (rec) {
+					await this.gameCache.set(key, rec);
+					records.push(rec);
+				}
+			} catch (e) {
+				logger.debug(`Game detail fetch failed for ${m.gameId}: ${e}`);
+			}
+		}
+
+		const map = new Map<string, EnemyRecord>();
+		for (const r of records) {
+			for (const cid of r.enemyChampionIds) {
+				const k = String(cid);
+				const e = map.get(k) ?? { games: 0, wins: 0 };
+				e.games++;
+				if (r.win) e.wins++;
+				map.set(k, e);
+			}
+		}
+		return map;
+	}
+
+	/** Fetch one game's detail and reduce it to a GameRecord. */
+	private async fetchGameRecord(gameId: number, myPuuid: string): Promise<GameRecord | null> {
+		const game = await lcuApi.get<{
+			participants: Array<{ participantId: number; teamId: number; championId: number; stats?: { win?: boolean } }>;
+			participantIdentities: Array<{ participantId: number; player?: { puuid?: string } }>;
+		}>(`/lol-match-history/v1/games/${gameId}`);
+		if (!game?.participants) return null;
+
+		const myIdentity = game.participantIdentities?.find((pi) => pi.player?.puuid === myPuuid);
+		if (!myIdentity) return null;
+		const meP = game.participants.find((p) => p.participantId === myIdentity.participantId);
+		if (!meP) return null;
+
+		const enemyChampionIds = game.participants
+			.filter((p) => p.teamId !== meP.teamId)
+			.map((p) => p.championId)
+			.filter((c) => c > 0);
+
+		return { win: meP.stats?.win === true, enemyChampionIds };
 	}
 
 	/**
@@ -244,6 +355,33 @@ export class PlayerProfile {
 				detail: scaler ? "You scale — play for late" : early ? "Close games early" : "No strong pattern",
 				color: scaler || early ? YELLOW : GRAY,
 			});
+		}
+
+		// ── 5b. Matchup memory: nemesis & prey (min 4 encounters) ──
+		const enemyStats = [...this.enemyRecords.entries()]
+			.filter(([, r]) => r.games >= 4)
+			.map(([k, r]) => ({ k, g: r.games, w: r.wins, wr: Math.round((r.wins / r.games) * 100) }));
+		if (enemyStats.length > 0) {
+			const nemesis = enemyStats.reduce((a, b) => (b.wr < a.wr ? b : a));
+			if (nemesis.wr <= 35) {
+				const name = dataDragon.getChampionByKey(nemesis.k)?.name ?? `#${nemesis.k}`;
+				out.push({
+					label: "NEMESIS",
+					value: `${name} ${nemesis.w}W-${nemesis.g - nemesis.w}L`,
+					detail: `${nemesis.wr}% when on enemy team — ban?`,
+					color: RED,
+				});
+			}
+			const prey = enemyStats.reduce((a, b) => (b.wr > a.wr ? b : a));
+			if (prey.wr >= 70 && prey.k !== nemesis.k) {
+				const name = dataDragon.getChampionByKey(prey.k)?.name ?? `#${prey.k}`;
+				out.push({
+					label: "PREY",
+					value: `${name} ${prey.w}W-${prey.g - prey.w}L`,
+					detail: `${prey.wr}% when on enemy team`,
+					color: GREEN,
+				});
+			}
 		}
 
 		// ── 6. Time of day (best 6-hour block, min 5 games) ──

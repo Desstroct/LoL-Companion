@@ -92,6 +92,7 @@ async function flushCaches() {
 			championStats.flushCache(),
 			itemBuilds.flushCache(),
 			runeData.flushCache(),
+			playerProfile.flushCache(),
 		]);
 	} catch { /* swallow */ }
 }

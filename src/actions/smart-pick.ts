@@ -313,6 +313,15 @@ export class SmartPick extends SingletonAction<SmartPickSettings> {
 				.filter((c) => c.games >= 100 && !unavailable.has(c.alias))
 				.slice(0, 3);
 
+			// Personal matchup memory: record vs each threat when on enemy team
+			const enemyRecords = playerProfile.getEnemyRecordMap();
+			const personalRecord = (threatName: string): string => {
+				const key = dataDragon.getChampionByName(threatName)?.key;
+				const rec = key ? enemyRecords.get(key) : undefined;
+				if (!rec || rec.games < 3) return "";
+				return ` ${rec.wins}W${rec.games - rec.wins}L`;
+			};
+
 			state.lastHash = hash;
 
 			if (threats.length === 0) {
@@ -343,7 +352,7 @@ export class SmartPick extends SingletonAction<SmartPickSettings> {
 						return {
 							icon: icon ?? "",
 							name: shortName,
-							wr: { value: `you ${t.winRateVs.toFixed(1)}%`, color: wrColor } as string | { value: string; color: string },
+							wr: { value: `${t.winRateVs.toFixed(1)}%${personalRecord(t.name)}`, color: wrColor } as string | { value: string; color: string },
 						};
 					}),
 				);
@@ -357,7 +366,7 @@ export class SmartPick extends SingletonAction<SmartPickSettings> {
 				const top = threats[0];
 				const icon = await getChampionIcon(top.alias);
 				if (icon) await a.setImage(icon);
-				await a.setTitle(`BAN ${top.name}\n${top.winRateVs.toFixed(1)}%`);
+				await a.setTitle(`BAN ${top.name}\n${top.winRateVs.toFixed(1)}%${personalRecord(top.name)}`);
 			}
 		} catch (e) {
 			logger.error(`Ban advice error: ${e}`);
