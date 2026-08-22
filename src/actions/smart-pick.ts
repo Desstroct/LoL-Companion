@@ -250,13 +250,117 @@ export class SmartPick extends SingletonAction<SmartPickSettings> {
 		);
 		if (isLocked) return;
 
+		// Ban phase: suggest bans (worst matchups for our hovered pick) instead of picks
+		const inBanPhase = session.actions.flat().some(
+			(act) => act.type === "ban" && act.isInProgress && !act.completed,
+		);
+
 		for (const a of this.actions) {
 			const role = (this.cachedRole && this.cachedRole !== "auto" ? this.cachedRole : null)
 				?? me?.assignedPosition
 				?? "top";
 			const lane = ChampionStats.toLolalyticsLane(role);
 			const state = this.getState(a.id);
-			await this.updatePicks(a, session, role, lane, state);
+			if (inBanPhase) {
+				await this.updateBanAdvice(a, session, lane, state);
+			} else {
+				await this.updatePicks(a, session, role, lane, state);
+			}
+		}
+	}
+
+	/**
+	 * Ban Advisor — during the ban phase, suggest the champions to ban:
+	 * the hardest counters to the champion we intend to play (pick intent).
+	 * Reuses the counter data pipeline; shows OUR win rate vs each threat
+	 * (lower = more dangerous = higher ban priority).
+	 */
+	private async updateBanAdvice(
+		a: DialAction<SmartPickSettings> | KeyAction<SmartPickSettings>,
+		session: NonNullable<Awaited<ReturnType<typeof lcuApi.getChampSelectSession>>>,
+		lane: string,
+		state: SmartPickState,
+	): Promise<void> {
+		const me = session.myTeam.find((p) => p.cellId === session.localPlayerCellId);
+		const intentId = me && (me.championPickIntent || me.championId);
+
+		if (!intentId || intentId <= 0) {
+			if (a.isDial()) {
+				await a.setFeedback({
+					title: "BAN Advisor",
+					champ1_icon: "", champ1_name: "", champ1_wr: "",
+					champ2_icon: "", champ2_name: "Hover your pick", champ2_wr: "",
+					champ3_icon: "", champ3_name: "", champ3_wr: "",
+				});
+			} else {
+				await a.setTitle("Ban\nHover pick");
+			}
+			return;
+		}
+
+		const champ = dataDragon.getChampionByKey(String(intentId));
+		if (!champ) return;
+		const alias = ChampionStats.toLolalytics(champ.id);
+		const unavailable = getUnavailableAliases(session);
+
+		const hash = `ban:${intentId}:${lane}:${[...unavailable].sort().join(",")}`;
+		if (hash === state.lastHash) return;
+
+		try {
+			const counters = await championStats.getCounters(alias, lane);
+			// Keep statistically meaningful threats not already banned/picked
+			const threats = counters
+				.filter((c) => c.games >= 100 && !unavailable.has(c.alias))
+				.slice(0, 3);
+
+			state.lastHash = hash;
+
+			if (threats.length === 0) {
+				if (a.isDial()) {
+					await a.setFeedback({
+						title: `BAN · vs ${champ.name}`,
+						champ1_icon: "", champ1_name: "", champ1_wr: "",
+						champ2_icon: "", champ2_name: "No data", champ2_wr: "",
+						champ3_icon: "", champ3_name: "", champ3_wr: "",
+					});
+				} else {
+					await a.setTitle("Ban\nNo data");
+				}
+				return;
+			}
+
+			prefetchChampionIcons(threats.map((t) => t.alias));
+
+			if (a.isDial()) {
+				const slots = await Promise.all(
+					[0, 1, 2].map(async (col) => {
+						const t = threats[col];
+						if (!t) return { icon: "", name: "", wr: "" as string | { value: string; color: string } };
+						const icon = await getChampionIcon(t.alias);
+						// t.winRateVs = OUR win rate vs this champion (lower = ban first)
+						const wrColor = t.winRateVs <= 46 ? "#E74C3C" : t.winRateVs <= 48.5 ? "#F1C40F" : "#95A5A6";
+						const shortName = t.name.length > 9 ? t.name.slice(0, 8) + "…" : t.name;
+						return {
+							icon: icon ?? "",
+							name: shortName,
+							wr: { value: `you ${t.winRateVs.toFixed(1)}%`, color: wrColor } as string | { value: string; color: string },
+						};
+					}),
+				);
+				await a.setFeedback({
+					title: `BAN · vs ${champ.name}`,
+					champ1_icon: slots[0].icon, champ1_name: slots[0].name, champ1_wr: slots[0].wr,
+					champ2_icon: slots[1].icon, champ2_name: slots[1].name, champ2_wr: slots[1].wr,
+					champ3_icon: slots[2].icon, champ3_name: slots[2].name, champ3_wr: slots[2].wr,
+				});
+			} else {
+				const top = threats[0];
+				const icon = await getChampionIcon(top.alias);
+				if (icon) await a.setImage(icon);
+				await a.setTitle(`BAN ${top.name}\n${top.winRateVs.toFixed(1)}%`);
+			}
+		} catch (e) {
+			logger.error(`Ban advice error: ${e}`);
 		}
 	}
 
