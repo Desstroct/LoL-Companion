@@ -17,6 +17,13 @@ const logger = streamDeck.logger.createScope("ItemBuilds");
  */
 const LOLALYTICS_API = "https://a1.lolalytics.com";
 
+/** Items in a completed build: boots + 5. */
+const BUILD_SIZE = 6;
+/** Games an entry needs before it counts as a well-sampled composition. */
+const MIN_SAMPLE_GAMES = 50;
+/** Basic Boots — last-resort boots when a champion's data has none. */
+const BASIC_BOOTS = 1001;
+
 export interface ItemBuild {
 	/** Starting items (e.g., Doran's Blade + Health Potion) */
 	startingItems: number[];
@@ -211,45 +218,22 @@ export class ItemBuilds {
 	 * Extract the best full build from the `build-itemset` API data.
 	 *
 	 * Strategy:
-	 * 1. Full build: try the largest itemBootSet available (6 → 5 → 4, boots
-	 *    included), then `itemSet5` (core without boots), then slot-by-slot
-	 *    → when style is provided, prefer the highest-WR entry of that type
-	 *    Since the boots rework (patch 16.15+), Lolalytics caps at itemBootSet5
-	 *    because builds are 5 items + basic Boots.
-	 * 2. Sanitize: replace removed tier-2 boot IDs with basic Boots (1001)
-	 * 3. Starting items: inferred from build path + lane
+	 * 1. Pick the best boots-inclusive composition (largest set with a
+	 *    well-sampled entry, 6 → 3), falling back to slot-by-slot
+	 * 2. Clean it: drop unknown/duplicate items, keep a single boots slot
+	 * 3. Fill it up to BUILD_SIZE using the most-played remaining items,
+	 *    guaranteeing a consistent build length in the UI
+	 * 4. Starting items: inferred from build path + lane
 	 */
 	private extractBuild(sets: Record<string, [string, number, number][]>, style?: "ap" | "ad", lane?: string): ItemBuild | null {
-		// ── Full build: largest boots-inclusive set available ──
-		let fullBuild: number[] = [];
-		for (const size of [6, 5, 4]) {
-			const entries = sets[`itemBootSet${size}`];
-			if (!entries || entries.length === 0) continue;
-			fullBuild = style
-				? this.getBestSetForStyle(entries, size, style)
-				: this.getBestSet(entries, size);
-			if (fullBuild.length >= 4) break;
-		}
+		let fullBuild = this.pickBestComposition(sets, style);
 
-		// Try itemSet5 (5-item core without boots) if no boots-inclusive set worked
-		if (fullBuild.length < 4) {
-			const coreBuild = style
-				? this.getBestSetForStyle(sets.itemSet5, 5, style)
-				: this.getBestSet(sets.itemSet5, 5);
-			if (coreBuild.length >= 4) {
-				fullBuild = coreBuild;
-			}
-		}
-
-		// Fallback: build slot-by-slot
-		if (fullBuild.length < 4) {
+		if (fullBuild.length === 0) {
 			fullBuild = this.buildSlotBySlot(sets);
 		}
-
 		if (fullBuild.length === 0) return null;
 
-		// ── Sanitize: replace removed tier-2 boots with basic boots ──
-		fullBuild = this.sanitizeBoots(fullBuild);
+		fullBuild = this.fillBuild(this.cleanItems(fullBuild), sets, style);
 
 		// ── Starting items: infer from build path + lane ──
 		const startingItems = this.extractStartingItems(sets, fullBuild, lane);
@@ -258,45 +242,128 @@ export class ItemBuilds {
 	}
 
 	/**
-	 * Replace removed tier-2 boot IDs with basic Boots (1001).
+	 * Pick the best boots-inclusive composition.
 	 *
-	 * Since the boots rework, tier-2 boots (Mercury's Treads, Plated Steelcaps,
-	 * Berserker's Greaves, etc.) no longer exist as purchasable items — only
-	 * basic Boots (1001) remain. Mid-lane gets upgrades through a quest.
-	 *
-	 * Lolalytics data may still reference old boot IDs from accumulated games.
-	 * This method replaces the first old boot ID with 1001 and drops extras.
-	 * If the build has no boots at all, inserts 1001 as the 2nd item.
+	 * Prefers the largest `itemBootSetN` that has a well-sampled entry, so a
+	 * solid 4-item composition beats a 6-item one built from a handful of
+	 * games. Relaxes the sample requirement on a second pass when the
+	 * champion/lane simply has little data.
 	 */
-	private sanitizeBoots(items: number[]): number[] {
-		const BASIC_BOOTS = 1001;
+	private pickBestComposition(
+		sets: Record<string, [string, number, number][]>,
+		style?: "ap" | "ad",
+	): number[] {
+		for (const minSample of [MIN_SAMPLE_GAMES, 0]) {
+			for (const size of [6, 5, 4, 3]) {
+				const entries = sets[`itemBootSet${size}`];
+				if (!entries || entries.length === 0) continue;
+				if (minSample > 0 && !entries.some(([, games]) => games >= minSample)) continue;
 
-		// Build a set of old tier-2 boot IDs from DDragon's "into" field on Boots
-		const bootsData = dataDragon.getItem(String(BASIC_BOOTS));
-		const oldBootIds = new Set((bootsData?.into ?? []).map(Number));
+				const build = style
+					? this.getBestSetForStyle(entries, size, style)
+					: this.getBestSet(entries, size);
+				if (build.length >= size) return build;
+			}
+		}
+		return [];
+	}
 
-		let hasBoots = items.some(id => dataDragon.isBootsItem(id));
+	/**
+	 * Drop items DDragon doesn't know (removed IDs can't be named or drawn)
+	 * and duplicates, and keep at most one boots item so the build never
+	 * shows two boots slots.
+	 */
+	private cleanItems(items: number[]): number[] {
+		const out: number[] = [];
+		const seen = new Set<number>();
+		let hasBoots = false;
 
-		if (oldBootIds.size > 0) {
-			// Replace old boot IDs: first one → 1001, rest → removed
-			let replaced = false;
-			items = items.map(id => {
-				if (!oldBootIds.has(id)) return id;
-				if (!replaced && !hasBoots) {
-					replaced = true;
-					hasBoots = true;
-					return BASIC_BOOTS;
+		for (const id of items) {
+			if (seen.has(id) || !dataDragon.getItem(String(id))) continue;
+			if (dataDragon.isBootsItem(id)) {
+				if (hasBoots) continue;
+				hasBoots = true;
+			}
+			seen.add(id);
+			out.push(id);
+			if (out.length >= BUILD_SIZE) break;
+		}
+		return out;
+	}
+
+	/**
+	 * Pad a short build up to BUILD_SIZE with the most-played items the
+	 * champion buys, and guarantee the build contains boots.
+	 *
+	 * Lolalytics samples shrink fast for the later slots, so the best
+	 * well-sampled composition is often only 4 items — without this the UI
+	 * would show "Item 1/4" for some champions and "1/6" for others.
+	 */
+	private fillBuild(
+		build: number[],
+		sets: Record<string, [string, number, number][]>,
+		style?: "ap" | "ad",
+	): number[] {
+		const out = [...build];
+		const seen = new Set(out);
+		let hasBoots = out.some((id) => dataDragon.isBootsItem(id));
+
+		// ── Boots first: they belong early in the build order ──
+		if (!hasBoots) {
+			const boots = this.mostPlayedBoots(sets) ?? BASIC_BOOTS;
+			out.splice(Math.min(1, out.length), 0, boots);
+			seen.add(boots);
+			hasBoots = true;
+		}
+
+		// ── Pad with the best remaining items from the core sets ──
+		for (const size of [5, 4, 3, 2, 1]) {
+			if (out.length >= BUILD_SIZE) break;
+			for (const key of [`itemSet${size}`, `itemBootSet${size}`]) {
+				const entries = sets[key];
+				if (!entries || entries.length === 0) continue;
+
+				const candidates = style
+					? this.getBestSetForStyle(entries, 1, style)
+					: this.getBestSet(entries, 1);
+
+				for (const id of candidates) {
+					if (out.length >= BUILD_SIZE) break;
+					if (seen.has(id) || !dataDragon.getItem(String(id))) continue;
+					if (dataDragon.isBootsItem(id)) continue; // one boots slot only
+					seen.add(id);
+					out.push(id);
 				}
-				return 0; // mark for removal
-			}).filter(id => id > 0);
+			}
 		}
 
-		// Ensure basic boots are in the build if still missing
-		if (!hasBoots && items.length > 0) {
-			items.splice(Math.min(1, items.length), 0, BASIC_BOOTS);
+		return out.slice(0, BUILD_SIZE);
+	}
+
+	/**
+	 * The boots this champion buys most often, summed across every
+	 * boots-inclusive set. Used when the chosen composition has no boots.
+	 */
+	private mostPlayedBoots(sets: Record<string, [string, number, number][]>): number | null {
+		const tally = new Map<number, number>();
+
+		for (let size = 1; size <= 6; size++) {
+			for (const [ids, games] of sets[`itemBootSet${size}`] ?? []) {
+				for (const idStr of ids.split("_")) {
+					const id = Number(idStr);
+					if (!isNaN(id) && dataDragon.isBootsItem(id)) {
+						tally.set(id, (tally.get(id) ?? 0) + games);
+					}
+				}
+			}
 		}
 
-		return items;
+		let best: number | null = null;
+		let bestGames = 0;
+		for (const [id, games] of tally) {
+			if (games > bestGames) { bestGames = games; best = id; }
+		}
+		return best;
 	}
 
 	/**
