@@ -442,7 +442,9 @@ export class ChampionStats {
 			}
 		}
 
-		logger.error(`All lane+patch attempts failed for ${championAlias} ${lane}`);
+		// Expected for off-meta picks (nunu top...) — Lolalytics has no sample.
+		// Callers degrade gracefully, so this is not an error.
+		logger.warn(`No matchup data for ${championAlias} ${lane} on any lane or patch`);
 		// Cache empty result with short TTL to prevent repeated API spam
 		await this.cache.set(key, [], Date.now() - this.CACHE_TTL + 5 * 60 * 1000);
 		const fallback = await this.cache.getRaw(key);

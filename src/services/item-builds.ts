@@ -209,8 +209,17 @@ export class ItemBuilds {
 			return tier2[0].items;
 		}
 
-		// Tier 3: no builds match this style at all — fall back to overall best WR
-		logger.warn(`No "${style}" builds found, falling back to overall best WR`);
+		// Tier 3: no builds match this style.
+		// Pure tanks (Ornn, Rell...) build items carrying neither damage tag, so
+		// nothing ever classifies as ap/ad and the unfiltered pick is the right
+		// one. Only warn when the opposite style exists — that is the case that
+		// can actually surface a mismatched build.
+		const opposite = style === "ap" ? "ad" : "ap";
+		if (candidates.some((e) => this.classifyBuildStyle(e.items) === opposite)) {
+			logger.warn(`No "${style}" builds found, falling back to overall best WR`);
+		} else {
+			logger.debug(`No AP/AD split for this champion — overall best WR (asked "${style}")`);
+		}
 		return this.getBestSet(entries, expectedLen);
 	}
 
