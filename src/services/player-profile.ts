@@ -150,7 +150,7 @@ export class PlayerProfile {
 		if (!summoner) return;
 
 		const [masteries, matches] = await Promise.all([
-			lcuApi.getTopChampionMastery(summoner.summonerId, 100),
+			lcuApi.getChampionMastery(),
 			this.fetchRecentMatches(),
 		]);
 

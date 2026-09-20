@@ -222,8 +222,8 @@ export class LobbyScannerAction extends SingletonAction<LobbyScannerSettings> {
 		// ---- Collect unique champion keys, puuids & summonerIds to fetch in parallel ----
 		const champKeysNeeded = new Set<string>();
 		const puuidsNeeded = new Set<string>();
-		/** summonerId → championId they picked (for per-champ mastery lookup) */
-		const summonerChampMap = new Map<number, number>();
+		/** puuid → championId they picked (for per-champ mastery lookup) */
+		const masteryTargets = new Map<string, number>();
 		const slotPlayers: Map<number, (typeof session.myTeam)[0] | undefined> = new Map();
 
 		for (const { slot } of actionSlots) {
@@ -239,8 +239,8 @@ export class LobbyScannerAction extends SingletonAction<LobbyScannerSettings> {
 				: player.championPickIntent > 0 ? String(player.championPickIntent) : null;
 			if (champKey) champKeysNeeded.add(champKey);
 			if (player.puuid && player.puuid !== "") puuidsNeeded.add(player.puuid);
-			if (player.summonerId > 0) {
-				summonerChampMap.set(player.summonerId, player.championId > 0 ? player.championId : 0);
+			if (player.puuid && player.puuid !== "") {
+				masteryTargets.set(player.puuid, player.championId > 0 ? player.championId : 0);
 			}
 		}
 
@@ -253,12 +253,12 @@ export class LobbyScannerAction extends SingletonAction<LobbyScannerSettings> {
 				[...puuidsNeeded].map(async (puuid) => [puuid, await lcuApi.getRankedStats(puuid)] as const),
 			),
 			Promise.all(
-				[...summonerChampMap.entries()].map(async ([sid, champId]) => {
+				[...masteryTargets.entries()].map(async ([puuid, champId]) => {
 					const [top, champ] = await Promise.all([
-						lcuApi.getTopChampionMastery(sid, 3),
-						champId > 0 ? lcuApi.getChampionMasteryById(sid, champId) : Promise.resolve(null),
+						lcuApi.getTopChampionMastery(puuid, 3),
+						champId > 0 ? lcuApi.getChampionMasteryById(puuid, champId) : Promise.resolve(null),
 					]);
-					return [sid, { top, champ }] as const;
+					return [puuid, { top, champ }] as const;
 				}),
 			),
 		]);
@@ -371,7 +371,7 @@ export class LobbyScannerAction extends SingletonAction<LobbyScannerSettings> {
 			}
 
 			// ── Mastery data ──
-			const mastery = player.summonerId > 0 ? masteryMap.get(player.summonerId) : undefined;
+			const mastery = player.puuid ? masteryMap.get(player.puuid) : undefined;
 			const champMastery = mastery?.champ ?? null;
 			const topChamps = mastery?.top ?? [];
 			const masteryStr = champMastery

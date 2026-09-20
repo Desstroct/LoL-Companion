@@ -226,24 +226,45 @@ export class LcuApi {
 
 	// ---- Champion Mastery ----
 
+	/** Cache: puuid ("" = local player) -> mastery list. */
+	private masteryCache = new Map<string, { data: LcuChampionMastery[]; timestamp: number }>();
+	private static readonly MASTERY_TTL = 60_000;
+
 	/**
-	 * Get mastery data for a specific champion for a player.
+	 * Full champion mastery list for a player, highest points first.
+	 *
+	 * Riot removed `/lol-collections/v1/inventories/{summonerId}/champion-mastery*`
+	 * (404 since 2026-09) — mastery is keyed by puuid now. Omit `puuid` for the
+	 * local player. Cached for a minute since it can't change mid champ select.
 	 */
-	async getChampionMasteryById(summonerId: number, championId: number): Promise<LcuChampionMastery | null> {
-		if (summonerId <= 0 || championId <= 0) return null;
-		return this.get<LcuChampionMastery>(
-			`/lol-collections/v1/inventories/${summonerId}/champion-mastery/${championId}`,
-		);
+	async getChampionMastery(puuid?: string): Promise<LcuChampionMastery[]> {
+		const key = puuid ?? "";
+		const hit = this.masteryCache.get(key);
+		if (hit && Date.now() - hit.timestamp < LcuApi.MASTERY_TTL) return hit.data;
+
+		const path = puuid
+			? `/lol-champion-mastery/v1/${puuid}/champion-mastery`
+			: "/lol-champion-mastery/v1/local-player/champion-mastery";
+		const data = (await this.get<LcuChampionMastery[]>(path)) ?? [];
+		this.masteryCache.set(key, { data, timestamp: Date.now() });
+		return data;
 	}
 
 	/**
 	 * Get top N champions by mastery points for a player.
 	 */
-	async getTopChampionMastery(summonerId: number, count = 3): Promise<LcuChampionMastery[]> {
-		if (summonerId <= 0) return [];
-		return (await this.get<LcuChampionMastery[]>(
-			`/lol-collections/v1/inventories/${summonerId}/champion-mastery/top?count=${count}`,
-		)) ?? [];
+	async getTopChampionMastery(puuid: string | undefined, count = 3): Promise<LcuChampionMastery[]> {
+		const all = await this.getChampionMastery(puuid);
+		return [...all].sort((a, b) => b.championPoints - a.championPoints).slice(0, count);
+	}
+
+	/**
+	 * Get mastery data for a specific champion for a player.
+	 */
+	async getChampionMasteryById(puuid: string | undefined, championId: number): Promise<LcuChampionMastery | null> {
+		if (championId <= 0) return null;
+		const all = await this.getChampionMastery(puuid);
+		return all.find((m) => m.championId === championId) ?? null;
 	}
 
 	// ---- HTTP helpers for PUT / DELETE ----
