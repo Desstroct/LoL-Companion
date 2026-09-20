@@ -140,7 +140,8 @@ export interface ActivePlayer {
 	currentGold: number;
 	championStats: ChampionStats;
 	abilities: Record<string, AbilityInfo>;
-	fullRunes: FullRunes;
+	/** Absent for a few ticks right after the game starts */
+	fullRunes?: FullRunes;
 }
 
 export interface ChampionStats {
@@ -162,8 +163,8 @@ export interface AbilityInfo {
 export interface FullRunes {
 	generalRunes: RuneInfo[];
 	keystone: RuneInfo;
-	primaryRuneTree: RuneTree;
-	secondaryRuneTree: RuneTree;
+	primaryRuneTree?: RuneTree;
+	secondaryRuneTree?: RuneTree;
 	statRunes: StatRune[];
 }
 

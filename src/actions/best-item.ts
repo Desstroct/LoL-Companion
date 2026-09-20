@@ -196,12 +196,14 @@ export class BestItem extends SingletonAction {
 
 		// Detect AP/AD style from items the player already owns, with rune fallback
 		// activePlayer may be null briefly during game startup — skip until it's ready
-		const fullRunes = allData.activePlayer?.fullRunes;
-		if (!fullRunes) return;
+		if (!allData.activePlayer) return;
+		// Rune trees can still be absent for a few ticks after the game starts —
+		// fall back to item-only detection instead of crashing the poll loop
+		const fullRunes = allData.activePlayer.fullRunes;
 		const detectedStyle = detectBuildStyle(
 			me.items,
-			fullRunes.primaryRuneTree.id,
-			fullRunes.secondaryRuneTree.id,
+			fullRunes?.primaryRuneTree?.id ?? 0,
+			fullRunes?.secondaryRuneTree?.id ?? 0,
 		);
 
 		// Detect enemy team's damage type from their actual in-game items
