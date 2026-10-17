@@ -35,6 +35,8 @@ export interface Prefs {
 	laneItemGap?: number;
 	/** Best Item reorders the build when the game is going badly. */
 	adaptiveItems?: boolean;
+	/** Best Item follows the most played path from the items already owned. */
+	conditionalItems?: boolean;
 }
 
 interface NumSpec {
@@ -58,6 +60,7 @@ const NUM_SPECS = {
 
 const FLAG_DEFAULTS = {
 	adaptiveItems: true,
+	conditionalItems: true,
 } as const satisfies Partial<Record<keyof Prefs, boolean>>;
 
 export type NumericPref = keyof typeof NUM_SPECS;

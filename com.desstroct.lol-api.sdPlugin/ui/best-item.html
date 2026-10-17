@@ -18,6 +18,11 @@
     </div>
 
     <div class="ctrl-section__title">Preferences</div>
+    <sdpi-item label="Follow my path">
+        <sdpi-checkbox setting="conditionalItems" global default="true" label="Recommend the next item from what I already own"></sdpi-checkbox>
+    </sdpi-item>
+    <div class="hint">Picks the most played continuation of the items you hold (any purchase order), so a different first item changes the rest. The % in the title is the share of players who continue that way. Off = one fixed build.</div>
+
     <sdpi-item label="Adaptive order">
         <sdpi-checkbox setting="adaptiveItems" global default="true" label="Bring a defensive item forward when I am behind"></sdpi-checkbox>
     </sdpi-item>

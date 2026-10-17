@@ -20,6 +20,7 @@ import { getItemIcon, prefetchItemIcons } from "../services/lol-icons";
 import { HoldDetector } from "../services/hold";
 import { flagPref } from "../services/prefs";
 import { assessGameState, adaptOrderToState, type GameState } from "../services/game-state";
+import { cachedUniverse, mergePlan, planPath, PATH_MAX_DEPTH, type PathStep } from "../services/item-paths";
 
 const logger = streamDeck.logger.createScope("BestItem");
 
@@ -341,7 +342,10 @@ export class BestItem extends SingletonAction {
 			const playerGold = allData.activePlayer.currentGold;
 
 			// Adapt boots to enemy damage type when player hasn't bought boots yet
-			const rawBuild = state.currentBuild.fullBuild;
+			// Conditional path: the next items follow what is actually owned (see item-paths.ts)
+			const plan = flagPref("conditionalItems") ? planBuild(state.currentBuild, state.currentStyle, playerItemIds) : null;
+			const rawBuild = plan ? plan.build : state.currentBuild.fullBuild;
+			const planShare = new Map((plan?.steps ?? []).map((s) => [s.item, s.share] as const));
 			const playerHasBoots = rawBuild.some(id => playerItemIds.has(id) && getTier2Boots().has(id));
 			const bootsAdapted = (!playerHasBoots && enemyType)
 				? adaptBootsToEnemy(rawBuild, enemyType)
@@ -404,7 +408,7 @@ export class BestItem extends SingletonAction {
 				// ── Browse mode: slot N maps to build[N-1] ──
 				displayItemIdx = state.browseIndex - 1;
 				displayItemId = build[displayItemIdx];
-				displaySlotLabel = `Item ${displayItemIdx + 1}/${build.length}${styleLabel}${order.changed ? " · SAFE" : ""}`;
+				displaySlotLabel = slotLabel(`ITEM ${displayItemIdx + 1}/${build.length}`, state.currentStyle, order.changed ? "SAFE" : null);
 				isNextToBuy = false;
 			} else {
 				// ── Auto mode: find next item to buy ──
@@ -430,7 +434,13 @@ export class BestItem extends SingletonAction {
 
 				displayItemId = build[nextIdx];
 				displayItemIdx = nextIdx;
-				displaySlotLabel = `NEXT (${nextIdx + 1}/${build.length})${styleLabel}${order.changed ? " · SAFE" : ""}`;
+				// The share only means something while the planned item is the one shown
+				const share = order.changed ? undefined : planShare.get(displayItemId);
+				displaySlotLabel = slotLabel(
+					`NEXT ${nextIdx + 1}/${build.length}`,
+					state.currentStyle,
+					order.changed ? "SAFE" : share !== undefined ? `${Math.round(share * 100)}%` : null,
+				);
 				isNextToBuy = true;
 			}
 
@@ -569,6 +579,50 @@ function bestAffordableComponent(
 
 	walk(itemId);
 	return best;
+}
+
+/**
+ * Dial title: "NEXT 3/6·AP·63%". The title row fits about 18 characters, so the
+ * parts are joined tightly and only the ones that apply are shown.
+ */
+function slotLabel(base: string, style: "ap" | "ad" | null, tag: string | null): string {
+	return [base, style ? style.toUpperCase() : null, tag].filter((p): p is string => p !== null).join("·");
+}
+
+/** AP / AD / generic from Data Dragon tags, same rule as the rest of the app. */
+function classifyItems(items: number[]): "ap" | "ad" | "generic" {
+	let ap = 0, ad = 0;
+	for (const id of items) {
+		const tags = dataDragon.getItem(String(id))?.tags ?? [];
+		if (tags.includes("SpellDamage")) ap++;
+		if (tags.includes("Damage")) ad++;
+	}
+	return ap > ad ? "ap" : ad > ap ? "ad" : "generic";
+}
+
+/**
+ * Build the item list from what the player actually owns: the owned items of the
+ * champion's item pool, the most played continuation from there (item-paths.ts),
+ * boots at their usual slot, and the fixed build to fill what the data cannot
+ * answer. Null when there is no path data or too little of it, so the caller
+ * keeps the fixed build.
+ */
+function planBuild(
+	current: ItemBuild,
+	style: "ap" | "ad" | null,
+	playerItemIds: Set<number>,
+): { build: number[]; steps: PathStep[] } | null {
+	const data = current.paths;
+	if (!data) return null;
+
+	const universe = cachedUniverse(data);
+	const owned = [...playerItemIds].filter((id) => universe.has(id) && !dataDragon.isBootsItem(id));
+	const steps = planPath(data, owned, PATH_MAX_DEPTH, { classify: classifyItems, style });
+	if (steps.length === 0) return null;
+
+	const boots = current.fullBuild.find((id) => dataDragon.isBootsItem(id)) ?? data.boots[0] ?? null;
+	const build = mergePlan(current.fullBuild, owned, steps, boots, data.bootsSlot, (id) => dataDragon.isBootsItem(id));
+	return { build, steps };
 }
 
 /** Swap the boots slot to counter the enemy's dominant damage type. */

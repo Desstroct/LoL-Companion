@@ -2,6 +2,7 @@ import streamDeck from "@elgato/streamdeck";
 import { dataDragon } from "./data-dragon";
 import { throttledFetch } from "./lolalytics-throttle";
 import { DiskCache } from "./disk-cache";
+import { compactPaths, type PathData } from "./item-paths";
 
 const logger = streamDeck.logger.createScope("ItemBuilds");
 
@@ -29,6 +30,11 @@ export interface ItemBuild {
 	startingItems: number[];
 	/** Full 6-item build in purchase order (boots + 5 items) */
 	fullBuild: number[];
+	/**
+	 * Compact purchase-path data for the conditional "next item" planner.
+	 * Absent on builds cached before it existed: callers fall back to fullBuild.
+	 */
+	paths?: PathData;
 }
 
 /**
@@ -60,7 +66,8 @@ export class ItemBuilds {
 		const key = style ? `${championAlias}:${lane}:${style}:${tier}:${patch}` : `${championAlias}:${lane}:${tier}:${patch}`;
 		const cached = await this.cache.get(key);
 
-		if (cached) {
+		// A build cached before path data existed is refetched rather than served without it
+		if (cached?.data.paths) {
 			return cached.data;
 		}
 
@@ -247,7 +254,9 @@ export class ItemBuilds {
 		// ── Starting items: infer from build path + lane ──
 		const startingItems = this.extractStartingItems(sets, fullBuild, lane);
 
-		return { startingItems, fullBuild };
+		const paths = compactPaths(sets, (id) => dataDragon.isBootsItem(id));
+
+		return { startingItems, fullBuild, paths };
 	}
 
 	/**
