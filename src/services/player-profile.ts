@@ -24,6 +24,9 @@ const SR_QUEUES = new Set([400, 420, 430, 440, 490]);
 /** Refresh personal data at most every 5 minutes. */
 const PROFILE_TTL = 5 * 60 * 1000;
 
+/** Retry delay when the LCU has not loaded the match history yet. */
+const EMPTY_HISTORY_RETRY_MS = 30 * 1000;
+
 interface MatchEntry {
 	gameId: number;
 	gameCreation: number;
@@ -180,6 +183,18 @@ export class PlayerProfile {
 		const map = new Map<string, PersonalBonus>();
 		for (const [key, d] of perChamp) {
 			map.set(key, this.computeBonus(d));
+		}
+
+		// The LCU loads match history lazily after the client starts, so the first
+		// refresh can see 0 games. Publishing that empty profile would hold Coach
+		// Insights and recent-form scoring blank for the whole 5-minute TTL: keep
+		// what we already have (mastery bonuses are valid) and retry shortly.
+		if (matches.length === 0) {
+			this.bonusByKey = map;
+			this.fetchedAt = Date.now() - PROFILE_TTL + EMPTY_HISTORY_RETRY_MS;
+			this.version++;
+			logger.info(`Match history not loaded yet (${map.size} champions from mastery) — retrying in ${EMPTY_HISTORY_RETRY_MS / 1000}s`);
+			return;
 		}
 
 		const srMatches = matches.filter((m) => SR_QUEUES.has(m.queueId));
