@@ -1,6 +1,7 @@
 import https from "node:https";
 import streamDeck from "@elgato/streamdeck";
 import { lcuConnector } from "./lcu-connector";
+import type { RecentGame } from "./match-form";
 import type {
 	GameflowPhase,
 	LcuChampSelectSession,
@@ -265,6 +266,40 @@ export class LcuApi {
 		if (championId <= 0) return null;
 		const all = await this.getChampionMastery(puuid);
 		return all.find((m) => m.championId === championId) ?? null;
+	}
+
+	// ---- Match history of any player ----
+
+	/** Cache: puuid -> recent games. History cannot change during a champ select. */
+	private historyCache = new Map<string, { data: RecentGame[]; timestamp: number }>();
+	private static readonly HISTORY_TTL = 3 * 60_000;
+
+	/**
+	 * Recent games of any player (the lobby's other players included), newest
+	 * first. Cached for minutes because Lobby Scanner polls every 2s; an empty
+	 * result is cached too so a missing history is not re-requested each tick.
+	 */
+	async getRecentGames(puuid: string, count = 20): Promise<RecentGame[]> {
+		if (!puuid) return [];
+		const hit = this.historyCache.get(puuid);
+		if (hit && Date.now() - hit.timestamp < LcuApi.HISTORY_TTL) return hit.data;
+
+		const raw = await this.get<{
+			games?: { games?: Array<{
+				gameCreation: number;
+				queueId: number;
+				participants?: Array<{ championId: number; stats?: { win?: boolean } }>;
+			}> };
+		}>(`/lol-match-history/v1/products/lol/${puuid}/matches?begIndex=0&endIndex=${count}`);
+
+		const data: RecentGame[] = (raw?.games?.games ?? []).map((g) => ({
+			gameCreation: g.gameCreation,
+			queueId: g.queueId,
+			championId: g.participants?.[0]?.championId ?? 0,
+			win: g.participants?.[0]?.stats?.win === true,
+		}));
+		this.historyCache.set(puuid, { data, timestamp: Date.now() });
+		return data;
 	}
 
 	// ---- HTTP helpers for PUT / DELETE ----

@@ -62,9 +62,17 @@
 			"color": "#9B59B6"
 		},
 		{
+			"key": "form_text",
+			"type": "text",
+			"rect": [82, 77, 118, 13],
+			"font": { "size": 10, "weight": 600 },
+			"alignment": "left",
+			"color": "#AAAAAA"
+		},
+		{
 			"key": "wr_bar",
 			"type": "bar",
-			"rect": [82, 80, 108, 14],
+			"rect": [82, 91, 108, 8],
 			"range": { "min": 0, "max": 100 },
 			"value": 50,
 			"bar_fill_c": "#3498DB",

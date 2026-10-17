@@ -13,6 +13,7 @@ import {
 import streamDeck from "@elgato/streamdeck";
 import { lcuConnector } from "../services/lcu-connector";
 import { lcuApi } from "../services/lcu-api";
+import { summarizeForm, formatForm, formColor } from "../services/match-form";
 import { gameMode } from "../services/game-mode";
 import { dataDragon } from "../services/data-dragon";
 import { getChampionIconByKey } from "../services/lol-icons";
@@ -245,7 +246,7 @@ export class LobbyScannerAction extends SingletonAction<LobbyScannerSettings> {
 		}
 
 		// Parallel fetch: champion icons + ranked stats + mastery data
-		const [iconResults, rankedResults, masteryResults] = await Promise.all([
+		const [iconResults, rankedResults, masteryResults, historyResults] = await Promise.all([
 			Promise.all(
 				[...champKeysNeeded].map(async (key) => [key, await getChampionIconByKey(key)] as const),
 			),
@@ -261,10 +262,14 @@ export class LobbyScannerAction extends SingletonAction<LobbyScannerSettings> {
 					return [puuid, { top, champ }] as const;
 				}),
 			),
+			Promise.all(
+				[...puuidsNeeded].map(async (puuid) => [puuid, await lcuApi.getRecentGames(puuid)] as const),
+			),
 		]);
 		const iconMap = new Map(iconResults);
 		const rankedMap = new Map(rankedResults);
 		const masteryMap = new Map(masteryResults);
+		const historyMap = new Map(historyResults);
 
 		// Fetch icons for top-mastery champions (many will already be cached)
 		const topChampKeys = new Set<string>();
@@ -302,6 +307,8 @@ export class LobbyScannerAction extends SingletonAction<LobbyScannerSettings> {
 						champion: "No data",
 						rank: "",
 						wr_text: "",
+						mastery_text: "",
+						form_text: "",
 						wr_bar: { value: 0 },
 					});
 				} else {
@@ -378,6 +385,11 @@ export class LobbyScannerAction extends SingletonAction<LobbyScannerSettings> {
 				? `${formatMastery(champMastery.championPoints)} pts · Lv.${champMastery.championLevel}`
 				: "";
 
+			// ── Recent form: last 10 Summoner's Rift games + games on the picked champion ──
+			const pickId = player.championId > 0 ? player.championId : 0;
+			const form = summarizeForm(historyMap.get(player.puuid) ?? [], pickId);
+			const formStr = form ? formatForm(form, pickId > 0) : "";
+
 			if (a.isDial()) {
 				const barColor = isPrevSeason ? "#888888"
 					: wrPct >= 55 ? "#2ECC71" : wrPct >= 50 ? "#F1C40F" : wrPct > 0 ? "#E74C3C" : "#666666";
@@ -399,6 +411,7 @@ export class LobbyScannerAction extends SingletonAction<LobbyScannerSettings> {
 					rank: rankStr || "Unranked",
 					wr_text: wrLabel,
 					mastery_text: masteryStr,
+					form_text: form ? { value: formStr, color: formColor(form) } : "",
 					wr_bar: { value: wrPct || 50, bar_fill_c: barColor },
 				});
 			} else {
