@@ -549,7 +549,7 @@ export class SmartPick extends SingletonAction<SmartPickSettings> {
 			state.lastPicks = applyMode(picks, state.mode);
 			state.lastInfo = titleStr;
 			state.lastHash = hash;
-
+			logger.info(`${blind ? "Blind" : "Matchup"} picks for ${lane}: ${picks.length} (top ${picks.slice(0, 3).map((p) => `${p.name} ${p.score}`).join(", ")})`);
 			prefetchChampionIcons(picks.slice(0, 9).map((p) => p.alias));
 
 			if (picks.length === 0) {

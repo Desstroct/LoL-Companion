@@ -40,6 +40,7 @@ export class LaneIntel extends SingletonAction {
 	private lastDisplay = new Map<string, string>();
 	/** Log the kill-feed name mismatch once per game, not every poll */
 	private warnedUnmatched = false;
+	private lastFeedLog = "";
 
 	override onWillAppear(ev: WillAppearEvent): void | Promise<void> {
 		this.startPolling();
@@ -76,7 +77,10 @@ export class LaneIntel extends SingletonAction {
 	}
 
 	private async showSimple(level: string, items = "", spike = ""): Promise<void> {
-		if (level === "No game") this.warnedUnmatched = false;
+		if (level === "No game") {
+			this.warnedUnmatched = false;
+			this.lastFeedLog = "";
+		}
 		for (const a of this.actions) {
 			this.lastDisplay.set(a.id, "");
 			if (a.isDial()) {
@@ -131,6 +135,13 @@ export class LaneIntel extends SingletonAction {
 		const duel = duelRecord(allData.events?.Events ?? [], me, enemy, allData.allPlayers);
 		const duelStr = formatDuel(duel);
 		this.warnIfUnmatched(duel);
+		// The kill feed name format could not be checked against a live game: this line shows, once per change,
+		// how many kills were seen, how many matched a player, and the duel
+		const feed = `${duel.totalKills} kills, ${duel.resolvedKills} attributed, duel ${duel.myKills}-${duel.foeKills}`;
+		if (duel.totalKills > 0 && feed !== this.lastFeedLog) {
+			this.lastFeedLog = feed;
+			logger.info(`Kill feed: ${feed}`);
+		}
 
 		const csDiff = me.scores.creepScore - enemy.scores.creepScore;
 		const csSign = csDiff > 0 ? "+" : "";

@@ -190,6 +190,8 @@ export class AutoRune extends SingletonAction<AutoRuneSettings> {
 	private pollInterval: ReturnType<typeof setInterval> | null = null;
 	/** Per-action instance state (supports multiple keys with different roles) */
 	private actionStates = new Map<string, AutoRuneState>();
+	/** Last champion previewed from the declared pick, to log it once */
+	private lastPreview = 0;
 	/** Tap vs hold on keys */
 	private hold = new HoldDetector((id) => this.longPress(id));
 
@@ -393,6 +395,11 @@ export class AutoRune extends SingletonAction<AutoRuneSettings> {
 		// and apply nothing until the pick is locked (isLocked below needs a completed action)
 		const previewId = me.championId > 0 ? me.championId : me.championPickIntent;
 		if (!previewId || previewId <= 0) return;
+		if (me.championId <= 0 && this.lastPreview !== previewId) {
+			// Evidence for the pick-intent preview: championId was 0 and the runes still showed
+			logger.info(`Pick-intent preview: championPickIntent=${me.championPickIntent} while championId=${me.championId}`);
+		}
+		this.lastPreview = me.championId <= 0 ? previewId : 0;
 
 		const champKey = String(previewId);
 		const champ = dataDragon.getChampionByKey(champKey);

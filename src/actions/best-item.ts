@@ -65,6 +65,8 @@ export class BestItem extends SingletonAction {
 	private buildFailedUntil = 0;
 	/** How the game is going; kept between polls for the hysteresis */
 	private gameState: GameState = "even";
+	/** Last logged build decision, so the log gets a line per change and not one per poll */
+	private lastDecision = "";
 
 	override onWillAppear(ev: WillAppearEvent): void | Promise<void> {
 		this.startPolling();
@@ -262,7 +264,11 @@ export class BestItem extends SingletonAction {
 		const enemyType = detectEnemyDamageType(enemies);
 
 		// How the game is going, from the public scoreboard (see game-state.ts)
-		this.gameState = assessGameState(me, allData.allPlayers, allData.gameData?.gameTime ?? 0, this.gameState).state;
+		const assessed = assessGameState(me, allData.allPlayers, allData.gameData?.gameTime ?? 0, this.gameState);
+		if (assessed.state !== this.gameState) {
+			logger.info(`Game state ${this.gameState} -> ${assessed.state} (score ${assessed.score}, ${Math.round((allData.gameData?.gameTime ?? 0) / 60)} min)`);
+		}
+		this.gameState = assessed.state;
 
 		for (const a of this.actions) {
 			const state = this.getState(a.id);
@@ -366,6 +372,20 @@ export class BestItem extends SingletonAction {
 				? planSituational(state.currentBuild, state.currentStyle, order.build, playerItemIds, enemies)
 				: null;
 			const build = situation ? situation.build : order.build;
+
+			// One log line whenever the way the build was decided changes: lets one game show which
+			// parts (path, safe reorder, situational swap) really fired
+			const decision = [
+				state.currentChampion,
+				plan ? `path(${plan.steps.length} steps)` : state.currentBuild.paths ? "fixed(no plan)" : "fixed(no path data)",
+				`state=${this.gameState}`,
+				order.changed ? "safe" : null,
+				situation ? `situational=${situation.need}:${dataDragon.getItemName(situation.item)}` : null,
+			].filter(Boolean).join(" ");
+			if (decision !== this.lastDecision) {
+				this.lastDecision = decision;
+				logger.info(`Build decision: ${decision}`);
+			}
 
 			const styleLabel = state.currentStyle ? ` · ${state.currentStyle.toUpperCase()}` : "";
 

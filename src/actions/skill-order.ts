@@ -18,6 +18,7 @@ import { gameClient } from "../services/game-client";
 import { dataDragon } from "../services/data-dragon";
 import { ChampionStats } from "../services/champion-stats";
 import { getSkillOrder } from "../services/skill-data";
+import { staleTag } from "../services/static-data";
 const logger = streamDeck.logger.createScope("SkillOrder");
 
 // ─── Types (previously from lolalytics-build.ts, inlined since SSR source is blocked) ───
@@ -338,6 +339,9 @@ export class SkillOrder extends SingletonAction<SkillOrderSettings> {
 		if (prio.winRate > 0) infoParts.push(`${prio.winRate}% WR`);
 		if (prio.pickRate > 0) infoParts.push(`${prio.pickRate}% PR`);
 		if (prio.games > 0) infoParts.push(gamesStr);
+		// Static data several patches behind is labelled with its patch, not shown as current
+		const stale = staleTag(dataDragon.getVersion());
+		if (stale) infoParts.push(stale);
 		const infoStr = infoParts.length > 0 ? infoParts.join(" · ") : "Lolalytics";
 
 		if (a.isDial()) {
@@ -459,7 +463,8 @@ export class SkillOrder extends SingletonAction<SkillOrderSettings> {
 				: null;
 			const bottomLine = nextSkill
 				? `<text x="${S / 2}" y="98" font-size="11" fill="${GOLD}" text-anchor="middle" font-family="sans-serif">Lv${currentLevel} → take ${nextSkill}</text>`
-				: `<text x="${S / 2}" y="98" font-size="11" fill="#888" text-anchor="middle" font-family="sans-serif">${prio.pickRate}% Pick Rate</text>`;
+				// Static data has no pick rate (it showed "0% Pick Rate"): show the data patch when it is old
+				: `<text x="${S / 2}" y="98" font-size="11" fill="#888" text-anchor="middle" font-family="sans-serif">${prio.pickRate > 0 ? `${prio.pickRate}% Pick Rate` : (staleTag(dataDragon.getVersion()) ?? "")}</text>`;
 
 			content = `
 				<text x="${S / 2}" y="52" font-size="28" text-anchor="middle" font-family="sans-serif">${orderStr}</text>
