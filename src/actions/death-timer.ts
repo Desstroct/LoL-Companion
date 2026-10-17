@@ -11,6 +11,9 @@ import { getChampionIconByName } from "../services/lol-icons";
 
 const logger = streamDeck.logger.createScope("DeathTimer");
 
+/** Unspent gold from which a death is worth flagging as a shopping window. */
+const SHOP_PROMPT_MIN_GOLD = 300;
+
 /**
  * Death Timer action — shows your respawn countdown when you die in-game.
  *
@@ -112,6 +115,10 @@ export class DeathTimer extends SingletonAction {
 
 		if (me.isDead) {
 			const respawnSec = Math.ceil(me.respawnTimer);
+			// You can shop while dead: unspent gold is the actionable part of a death
+			const gold = Math.floor(allData.activePlayer?.currentGold ?? 0);
+			const canShop = gold >= SHOP_PROMPT_MIN_GOLD;
+			const goldStr = gold >= 1000 ? `${(gold / 1000).toFixed(1)}k` : `${gold}`;
 			const barValue = Math.min(100, Math.round((respawnSec / 60) * 100));
 
 			for (const a of this.actions) {
@@ -119,13 +126,13 @@ export class DeathTimer extends SingletonAction {
 				if (a.isDial()) {
 					await a.setFeedback({
 						champ_icon: champIcon ?? "",
-						status_text: "💀 DEAD",
+						status_text: canShop ? { value: `🛒 ${goldStr}`, color: "#FFD700" } : "💀 DEAD",
 						timer_text: `${respawnSec}s`,
 						respawn_bar: { value: barValue, bar_fill_c: "#E74C3C" },
 					});
 				} else {
 					if (champIcon) await a.setImage(champIcon);
-					await a.setTitle(`💀 DEAD\n${respawnSec}s`);
+					await a.setTitle(canShop ? `💀 ${respawnSec}s\n🛒 ${goldStr}` : `💀 DEAD\n${respawnSec}s`);
 				}
 			}
 		} else {
