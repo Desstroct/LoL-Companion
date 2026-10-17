@@ -30,6 +30,16 @@
 
     <hr class="lol-sep" />
 
+    <div class="ctrl-section__title">Score weights</div>
+    <sdpi-item label="Ally synergy">
+        <sdpi-range setting="synergyWeight" global min="0" max="2" step="0.25" default="1" showlabels></sdpi-range>
+    </sdpi-item>
+    <sdpi-item label="Your results">
+        <sdpi-range setting="personalWeight" global min="0" max="2" step="0.25" default="1" showlabels></sdpi-range>
+    </sdpi-item>
+    <div class="hint">1 = default, 0 = off. The matchup (or tier list) part of a score is a measured win rate; these two are rules of thumb (team damage balance, your mastery and recent games), so you decide how much they count. The Counter mode ignores both.</div>
+    <hr class="lol-sep" />
+
     <div class="ctrl-section">
         <div class="ctrl-section__title">Controls</div>
         <div class="ctrl-row">

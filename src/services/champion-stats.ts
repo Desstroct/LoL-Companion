@@ -3,6 +3,7 @@ import { dataDragon } from "./data-dragon";
 import { throttledFetch } from "./lolalytics-throttle";
 import { DiskCache } from "./disk-cache";
 import { UNKNOWN_CHAMPION_PENALTY } from "./player-profile";
+import { numPref } from "./prefs";
 import { rankBanThreats, parseLaneTier, eligibleBlind, type BanThreat, type LanePick } from "./draft-scoring";
 
 const logger = streamDeck.logger.createScope("ChampionStats");
@@ -219,7 +220,8 @@ export class ChampionStats {
 		personalBonuses: Map<string, { bonus: number; comfort: boolean }> | undefined,
 		counterLabel = "ctr",
 	): PickResult {
-		const synergyBonus = allyProfile ? this.computeSynergyBonus(alias, allyProfile) : 0;
+		// The matchup / tier part is a measured win rate; synergy and personal are rules of thumb the user can weigh
+		const synergyBonus = allyProfile ? +(this.computeSynergyBonus(alias, allyProfile) * numPref("synergyWeight")).toFixed(2) : 0;
 
 		// Personal bonus: mastery + recent personal WR on this champion
 		let personalBonus = 0;
@@ -228,10 +230,10 @@ export class ChampionStats {
 			const key = dataDragon.getChampionByName(name)?.key;
 			const personal = key ? personalBonuses.get(key) : undefined;
 			if (personal) {
-				personalBonus = personal.bonus;
+				personalBonus = +(personal.bonus * numPref("personalWeight")).toFixed(2);
 				comfort = personal.comfort;
 			} else {
-				personalBonus = UNKNOWN_CHAMPION_PENALTY;
+				personalBonus = +(UNKNOWN_CHAMPION_PENALTY * numPref("personalWeight")).toFixed(2);
 			}
 		}
 

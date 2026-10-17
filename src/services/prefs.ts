@@ -33,6 +33,12 @@ export interface Prefs {
 	/** CS gap and item-value gap (gold) that colour Lane Intel's stat line. */
 	laneCsGap?: number;
 	laneItemGap?: number;
+	/**
+	 * Weight of the two rule-of-thumb parts of a Smart Pick score (1 = default, 0 = off). The matchup or
+	 * tier-list part is a measured win rate; these two are not, and cannot be validated with the data we have.
+	 */
+	synergyWeight?: number;
+	personalWeight?: number;
 	/** Best Item reorders the build when the game is going badly. */
 	adaptiveItems?: boolean;
 	/** Best Item follows the most played path from the items already owned. */
@@ -58,6 +64,8 @@ const NUM_SPECS = {
 	shopPromptGold: { def: 300, min: 100, max: 1500 },
 	laneCsGap: { def: 8, min: 3, max: 25, integer: true },
 	laneItemGap: { def: 300, min: 100, max: 1500 },
+	synergyWeight: { def: 1, min: 0, max: 2 },
+	personalWeight: { def: 1, min: 0, max: 2 },
 } as const satisfies Partial<Record<keyof Prefs, NumSpec>>;
 
 const FLAG_DEFAULTS = {
