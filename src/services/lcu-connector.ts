@@ -107,7 +107,11 @@ export class LcuConnector {
 		// Slow path: no credentials yet, try lockfile first (cheap file read)
 		try {
 			const creds = await this.discoverFromLockfile();
-			if (creds) {
+			// A closed or crashed client can leave its lockfile behind. Trusting it
+			// blindly made the connector flap connected/disconnected every few
+			// seconds (each flap wiping the player profile), so only accept
+			// credentials that actually answer.
+			if (creds && await this.pingLcu(creds, true)) {
 				this.credentials = creds;
 				this.consecutiveFailures = 0;
 				logger.info(`LCU discovered from lockfile on port ${creds.port}`);
@@ -144,9 +148,9 @@ export class LcuConnector {
 	 * Uses /Help endpoint which always responds 200 if LCU is alive.
 	 * Much cheaper than spawning PowerShell on every tick.
 	 */
-	private pingLcu(): Promise<boolean> {
-		if (!this.credentials) return Promise.resolve(false);
-		const { port, password } = this.credentials;
+	private pingLcu(creds: LcuCredentials | null = this.credentials, quiet = false): Promise<boolean> {
+		if (!creds) return Promise.resolve(false);
+		const { port, password } = creds;
 		return new Promise((resolve) => {
 			const req = https.request(
 				{
@@ -162,18 +166,18 @@ export class LcuConnector {
 				},
 				(res) => {
 					res.resume(); // drain the response
-					if (res.statusCode !== 200) {
+					if (res.statusCode !== 200 && !quiet) {
 						logger.warn(`LCU ping got status ${res.statusCode}`);
 					}
 					resolve(res.statusCode === 200);
 				},
 			);
 			req.on("error", (e) => {
-				logger.warn(`LCU ping error: ${e.message}`);
+				if (!quiet) logger.warn(`LCU ping error: ${e.message}`);
 				resolve(false);
 			});
 			req.on("timeout", () => {
-				logger.warn("LCU ping timeout");
+				if (!quiet) logger.warn("LCU ping timeout");
 				req.destroy();
 				resolve(false);
 			});
