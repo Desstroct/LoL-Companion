@@ -5,7 +5,9 @@ import {
 	WillAppearEvent,
 	WillDisappearEvent,
 	KeyDownEvent,
+	KeyUpEvent,
 	DialRotateEvent,
+	DialDownEvent,
 	DialUpEvent,
 	TouchTapEvent,
 } from "@elgato/streamdeck";
@@ -16,6 +18,7 @@ import { dataDragon } from "../services/data-dragon";
 import { getRankedEmblemIcon } from "../services/lol-icons";
 import { tierToAbsoluteLp } from "../services/rank-utils";
 import { numPref } from "../services/prefs";
+import { HoldDetector } from "../services/hold";
 
 const logger = streamDeck.logger.createScope("SessionStats");
 
@@ -70,6 +73,8 @@ type SessionStatsSettings = {
 export class SessionStats extends SingletonAction<SessionStatsSettings> {
 	private pollInterval: ReturnType<typeof setInterval> | null = null;
 	private actionStates = new Map<string, SessionState>();
+	/** Tap vs hold on the key and the dial push */
+	private hold = new HoldDetector((id) => this.longPress(id));
 	/** Cached match history to avoid refetching every 15s */
 	private matchCache: { data: MatchEntry[]; fetchedAt: number } | null = null;
 	private static readonly MATCH_CACHE_TTL = 2 * 60 * 1000; // 2 minutes
@@ -108,6 +113,7 @@ export class SessionStats extends SingletonAction<SessionStatsSettings> {
 
 	override onWillDisappear(ev: WillDisappearEvent<SessionStatsSettings>): void | Promise<void> {
 		this.actionStates.delete(ev.action.id);
+		this.hold.cancel(ev.action.id);
 		if (this.actions.length === 0) this.stopPolling();
 	}
 
@@ -121,11 +127,17 @@ export class SessionStats extends SingletonAction<SessionStatsSettings> {
 		}
 	}
 
-	/** Key press: reset session */
-	override async onKeyDown(ev: KeyDownEvent<SessionStatsSettings>): Promise<void> {
-		this.resetSession(ev.action.id);
-		await ev.action.setTitle("Session\nReset!");
-		await this.updateAll();
+	/**
+	 * Key: tap switches queue, hold (0.5s) resets the session. A reset used to
+	 * fire on any press, so one stray touch wiped the whole session.
+	 */
+	override onKeyDown(ev: KeyDownEvent<SessionStatsSettings>): void {
+		this.hold.down(ev.action.id);
+	}
+
+	override async onKeyUp(ev: KeyUpEvent<SessionStatsSettings>): Promise<void> {
+		if (!this.hold.up(ev.action.id)) return;
+		await this.cycleQueue(ev.action.id, 1);
 	}
 
 	/** Dial rotate: cycle queue */
@@ -136,9 +148,30 @@ export class SessionStats extends SingletonAction<SessionStatsSettings> {
 		await this.updateAll();
 	}
 
-	/** Dial press: reset session */
+	/** Dial push: tap refreshes, hold resets the session. */
+	override onDialDown(ev: DialDownEvent<SessionStatsSettings>): void {
+		this.hold.down(ev.action.id);
+	}
+
 	override async onDialUp(ev: DialUpEvent<SessionStatsSettings>): Promise<void> {
-		this.resetSession(ev.action.id);
+		if (this.hold.up(ev.action.id)) await this.updateAll();
+	}
+
+	private async cycleQueue(actionId: string, step: number): Promise<void> {
+		const state = this.getState(actionId);
+		state.queueIndex = (state.queueIndex + step + QUEUE_KEYS.length) % QUEUE_KEYS.length;
+		state.lastDisplay = "";
+		await this.updateAll();
+	}
+
+	/** Long press on the key or the dial push: reset the session. */
+	private async longPress(actionId: string): Promise<void> {
+		this.resetSession(actionId);
+		const a = this.actions.find((x) => x.id === actionId);
+		if (a?.isKey()) {
+			await a.setTitle("Session\nReset!");
+			await a.showOk();
+		}
 		await this.updateAll();
 	}
 

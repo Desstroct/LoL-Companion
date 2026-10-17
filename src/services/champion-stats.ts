@@ -154,7 +154,7 @@ export class ChampionStats {
 		allyChampionKeys?: string[],
 		personalBonuses?: Map<string, { bonus: number; comfort: boolean }>,
 		tier = "emerald_plus",
-	): Promise<{ alias: string; name: string; score: number; details: string; comfort?: boolean }[]> {
+	): Promise<{ alias: string; name: string; score: number; details: string; comfort?: boolean; counter: number; synergy: number; personal: number }[]> {
 		if (enemyAliases.length === 0) return [];
 
 		// Fetch matchup data for each enemy
@@ -224,6 +224,10 @@ export class ChampionStats {
 					score: +finalScore.toFixed(2),
 					details: parts.length > 1 ? parts.join(" ") : `avg ${counterScore.toFixed(1)}%`,
 					comfort,
+					// The three parts of `score`, kept apart so a view can rank on one of them
+					counter: +counterScore.toFixed(2),
+					synergy: synergyBonus,
+					personal: personalBonus,
 				};
 			})
 			.sort((a, b) => b.score - a.score);

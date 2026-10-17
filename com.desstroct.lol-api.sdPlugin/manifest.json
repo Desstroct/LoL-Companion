@@ -98,7 +98,7 @@
 				"layout": "layouts/smart-pick.json",
 				"TriggerDescription": {
 					"Rotate": "Scroll picks",
-					"Push": "Refresh",
+					"Push": "Tap: refresh / Hold: ranking mode",
 					"Touch": "Refresh"
 				}
 			},
@@ -148,7 +148,7 @@
 				"layout": "layouts/best-item.json",
 				"TriggerDescription": {
 					"Rotate": "Browse build",
-					"Push": "Refresh",
+					"Push": "Tap: refresh / Hold: next item",
 					"Touch": "Refresh"
 				}
 			},
@@ -320,7 +320,7 @@
 				"layout": "layouts/session-stats.json",
 				"TriggerDescription": {
 					"Rotate": "Switch queue",
-					"Push": "Reset session",
+					"Push": "Tap: refresh / Hold: reset",
 					"Touch": "Refresh"
 				}
 			},

@@ -3,6 +3,7 @@ import {
 	DialRotateEvent,
 	DialUpEvent,
 	KeyDownEvent,
+	KeyUpEvent,
 	SingletonAction,
 	TouchTapEvent,
 	WillAppearEvent,	
@@ -18,6 +19,7 @@ import { lcuConnector } from "../services/lcu-connector";
 import { lcuApi } from "../services/lcu-api";
 import { gameMode } from "../services/game-mode";
 import { dataDragon } from "../services/data-dragon";
+import { HoldDetector } from "../services/hold";
 import { runeData, RunePageData } from "../services/rune-data";
 import { ChampionStats } from "../services/champion-stats";
 import { findEnemyLaner } from "../services/champ-select-utils";
@@ -189,6 +191,8 @@ export class AutoRune extends SingletonAction<AutoRuneSettings> {
 	private pollInterval: ReturnType<typeof setInterval> | null = null;
 	/** Per-action instance state (supports multiple keys with different roles) */
 	private actionStates = new Map<string, AutoRuneState>();
+	/** Tap vs hold on keys */
+	private hold = new HoldDetector((id) => this.longPress(id));
 
 	override onWillAppear(ev: WillAppearEvent<AutoRuneSettings>): void | Promise<void> {
 		this.startPolling();
@@ -210,16 +214,40 @@ export class AutoRune extends SingletonAction<AutoRuneSettings> {
 
 	override onWillDisappear(ev: WillDisappearEvent<AutoRuneSettings>): void | Promise<void> {
 		this.actionStates.delete(ev.action.id);
+		this.hold.cancel(ev.action.id);
 		if (this.actions.length === 0) this.stopPolling();
 	}
 
-	/** Key press: apply the currently selected runes to the client */
-	override async onKeyDown(ev: KeyDownEvent<AutoRuneSettings>): Promise<void> {
+	/**
+	 * Key: tap re-applies the selected runes, hold (0.5s) switches between
+	 * "Highest WR" and "Most Common" — a key has no dial to rotate.
+	 */
+	override onKeyDown(ev: KeyDownEvent<AutoRuneSettings>): void {
+		this.hold.down(ev.action.id);
+	}
+
+	override async onKeyUp(ev: KeyUpEvent<AutoRuneSettings>): Promise<void> {
+		if (!this.hold.up(ev.action.id)) return;
 		const state = this.getState(ev.action.id);
 		// Manual click: force re-apply both runes and spells
 		state.applied = false;
 		state.spellsApplied = false;
 		await this.applyRunesForAction(ev.action, state, ev.payload.settings);
+	}
+
+	/** Hold on a key: switch to the other rune build. */
+	private async longPress(actionId: string): Promise<void> {
+		const a = this.actions.find((x) => x.id === actionId);
+		if (!a || !a.isKey()) return;
+		const state = this.getState(actionId);
+		if (state.lastRunes.length < 2) {
+			await a.showAlert();
+			return;
+		}
+		state.selectedIndex = (state.selectedIndex + 1) % state.lastRunes.length;
+		state.applied = false;
+		await this.renderAction(a, state, await a.getSettings());
+		await a.showOk();
 	}
 
 	/** Dial rotation: toggle between "Highest WR" and "Most Common" builds */

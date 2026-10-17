@@ -2,8 +2,10 @@ import {
 	action,
 	DidReceiveSettingsEvent,
 	DialRotateEvent,
+	DialDownEvent,
 	DialUpEvent,
 	KeyDownEvent,
+	KeyUpEvent,
 	SingletonAction,
 	TouchTapEvent,
 	WillAppearEvent,
@@ -21,14 +23,53 @@ import { getChampionIcon, prefetchChampionIcons } from "../services/lol-icons";
 import { findEnemyLaner, getUnavailableAliases } from "../services/champ-select-utils";
 import { playerProfile } from "../services/player-profile";
 import { getPref, setPref } from "../services/prefs";
+import { HoldDetector } from "../services/hold";
 
 const logger = streamDeck.logger.createScope("SmartPick");
+
+interface PickEntry {
+	alias: string;
+	name: string;
+	score: number;
+	details: string;
+	comfort?: boolean;
+	/** Parts of `score`: matchup win rate, ally synergy bonus, personal bonus */
+	counter: number;
+	synergy: number;
+	personal: number;
+}
+
+/**
+ * How the suggestions are ranked (hold the key or the dial push to cycle):
+ *   mix     — the full score: matchup + synergy + your own results (default)
+ *   counter — the raw matchup win rate only, as the meta sees it
+ *   comfort — champions you actually play first, then the rest
+ */
+type PickMode = "mix" | "counter" | "comfort";
+const PICK_MODES: readonly PickMode[] = ["mix", "counter", "comfort"];
+const MODE_LABEL: Record<PickMode, string> = { mix: "Mix", counter: "Counter", comfort: "Comfort" };
+
+/** Re-rank already computed picks for a mode; no refetch, so switching is instant. */
+function applyMode(picks: PickEntry[], mode: PickMode): PickEntry[] {
+	if (mode === "counter") {
+		// Show the matchup win rate itself so the displayed number matches the order
+		return picks.map((p) => ({ ...p, score: p.counter })).sort((a, b) => b.score - a.score);
+	}
+	if (mode === "comfort") {
+		// Each group keeps its score order; never an empty list when nothing is comfortable
+		return [...picks.filter((p) => p.comfort), ...picks.filter((p) => !p.comfort)];
+	}
+	return picks;
+}
 
 interface SmartPickState {
 	viewIndex: number;
 	lastHash: string;
-	lastPicks: { alias: string; name: string; score: number; details: string; comfort?: boolean }[];
+	/** Picks as scored, before the mode re-ranks them */
+	basePicks: PickEntry[];
+	lastPicks: PickEntry[];
 	lastInfo: string;
+	mode: PickMode;
 }
 
 type SmartPickSettings = {
@@ -54,6 +95,8 @@ export class SmartPick extends SingletonAction<SmartPickSettings> {
 	private pollInterval: ReturnType<typeof setInterval> | null = null;
 	private actionStates = new Map<string, SmartPickState>();
 	private cachedRole?: string;
+	/** Tap vs hold on keys and the dial push */
+	private hold = new HoldDetector((id) => this.longPress(id));
 
 	override async onWillAppear(ev: WillAppearEvent<SmartPickSettings>): Promise<void> {
 		if (!this.cachedRole) {
@@ -88,10 +131,17 @@ export class SmartPick extends SingletonAction<SmartPickSettings> {
 
 	override onWillDisappear(ev: WillDisappearEvent<SmartPickSettings>): void | Promise<void> {
 		this.actionStates.delete(ev.action.id);
+		this.hold.cancel(ev.action.id);
 		if (this.actions.length === 0) this.stopPolling();
 	}
 
-	override async onKeyDown(ev: KeyDownEvent<SmartPickSettings>): Promise<void> {
+	/** Key: tap refreshes the suggestions, hold (0.5s) cycles the ranking mode. */
+	override onKeyDown(ev: KeyDownEvent<SmartPickSettings>): void {
+		this.hold.down(ev.action.id);
+	}
+
+	override async onKeyUp(ev: KeyUpEvent<SmartPickSettings>): Promise<void> {
+		if (!this.hold.up(ev.action.id)) return;
 		this.getState(ev.action.id).lastHash = "";
 		await this.updateSmartPick();
 	}
@@ -105,9 +155,58 @@ export class SmartPick extends SingletonAction<SmartPickSettings> {
 		await this.renderDialPick(ev.action, state);
 	}
 
+	override onDialDown(ev: DialDownEvent<SmartPickSettings>): void {
+		this.hold.down(ev.action.id);
+	}
+
 	override async onDialUp(ev: DialUpEvent<SmartPickSettings>): Promise<void> {
+		if (!this.hold.up(ev.action.id)) return;
 		this.getState(ev.action.id).lastHash = "";
 		await this.updateSmartPick();
+	}
+
+	/** Hold: switch to the next ranking mode and redraw from the picks already scored. */
+	private async longPress(actionId: string): Promise<void> {
+		const a = this.actions.find((x) => x.id === actionId);
+		if (!a) return;
+		const state = this.getState(actionId);
+
+		// Nothing to re-rank outside a pick phase (ban advice, waiting, no data)
+		if (state.basePicks.length === 0 || state.lastHash.startsWith("ban:")) {
+			await a.showAlert();
+			return;
+		}
+
+		state.mode = PICK_MODES[(PICK_MODES.indexOf(state.mode) + 1) % PICK_MODES.length];
+		state.viewIndex = 0;
+		state.lastPicks = applyMode(state.basePicks, state.mode);
+
+		if (a.isKey()) {
+			// Name the mode for a moment, then show the new top pick
+			await a.setTitle(`Mode\n${MODE_LABEL[state.mode]}`);
+			setTimeout(() => {
+				this.renderCurrent(a, state).catch((e) => logger.error(`renderCurrent error: ${e}`));
+			}, 1500);
+		} else {
+			await this.renderCurrent(a, state);
+		}
+	}
+
+	/** Draw the current ranking on a key (top pick) or a dial (three at a time). */
+	private async renderCurrent(
+		a: DialAction<SmartPickSettings> | KeyAction<SmartPickSettings>,
+		state: SmartPickState,
+	): Promise<void> {
+		if (state.lastPicks.length === 0) return;
+		if (a.isDial()) {
+			await this.renderDialPick(a, state);
+			return;
+		}
+		const best = state.lastPicks[0];
+		const icon = await getChampionIcon(best.alias);
+		if (icon) await a.setImage(icon);
+		const star = best.comfort ? "★" : "";
+		await a.setTitle(`${getTier(best.score)} ${star}${best.name}\n${best.score.toFixed(1)}%`);
 	}
 
 	override async onTouchTap(ev: TouchTapEvent<SmartPickSettings>): Promise<void> {
@@ -118,7 +217,7 @@ export class SmartPick extends SingletonAction<SmartPickSettings> {
 	private getState(actionId: string): SmartPickState {
 		let s = this.actionStates.get(actionId);
 		if (!s) {
-			s = { viewIndex: 0, lastHash: "", lastPicks: [], lastInfo: "" };
+			s = { viewIndex: 0, lastHash: "", basePicks: [], lastPicks: [], lastInfo: "", mode: "mix" };
 			this.actionStates.set(actionId, s);
 		}
 		return s;
@@ -137,7 +236,8 @@ export class SmartPick extends SingletonAction<SmartPickSettings> {
 		// Page indicator: "1-3 / 10"
 		const endIdx = Math.min(startIdx + 3, total);
 		const pageLabel = `${startIdx + 1}-${endIdx} / ${total}`;
-		const titleStr = `${state.lastInfo}  ${pageLabel}`;
+		const modeTag = state.mode === "mix" ? "" : ` · ${MODE_LABEL[state.mode]}`;
+		const titleStr = `${state.lastInfo}${modeTag}  ${pageLabel}`;
 
 		// Resolve up to 3 visible picks
 		const slots = await Promise.all(
@@ -219,7 +319,9 @@ export class SmartPick extends SingletonAction<SmartPickSettings> {
 		if (phase !== "ChampSelect") {
 			for (const s of this.actionStates.values()) {
 				s.lastHash = "";
+				s.basePicks = [];
 				s.lastPicks = [];
+				s.mode = "mix"; // a new draft starts on the default ranking
 			}
 			const roleLabel = (this.cachedRole && this.cachedRole !== "auto") ? this.cachedRole.toUpperCase() : "AUTO";
 			for (const a of this.actions) {
@@ -452,7 +554,8 @@ export class SmartPick extends SingletonAction<SmartPickSettings> {
 			const unavailable = getUnavailableAliases(session);
 			const picks = allPicks.filter((p) => !unavailable.has(p.alias));
 
-			state.lastPicks = picks;
+			state.basePicks = picks;
+			state.lastPicks = applyMode(picks, state.mode);
 			state.lastInfo = titleStr;
 			state.lastHash = hash;
 
@@ -473,7 +576,7 @@ export class SmartPick extends SingletonAction<SmartPickSettings> {
 				state.viewIndex = 0;
 				await this.renderDialPick(a, state);
 			} else {
-				const best = picks[0];
+				const best = state.lastPicks[0];
 				const bestIcon = await getChampionIcon(best.alias);
 				if (bestIcon) await a.setImage(bestIcon);
 				const star = best.comfort ? "★" : "";

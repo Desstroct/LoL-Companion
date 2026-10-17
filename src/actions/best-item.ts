@@ -1,6 +1,10 @@
 import {
 	action,
+	DialDownEvent,
 	DialRotateEvent,
+	DialUpEvent,
+	KeyDownEvent,
+	KeyUpEvent,
 	SingletonAction,
 	WillAppearEvent,
 	WillDisappearEvent,
@@ -13,6 +17,7 @@ import { itemBuilds, ItemBuilds } from "../services/item-builds";
 import type { ItemBuild } from "../services/item-builds";
 import { dataDragon } from "../services/data-dragon";
 import { getItemIcon, prefetchItemIcons } from "../services/lol-icons";
+import { HoldDetector } from "../services/hold";
 
 const logger = streamDeck.logger.createScope("BestItem");
 
@@ -49,6 +54,8 @@ export class BestItem extends SingletonAction {
 	private pollInterval: ReturnType<typeof setInterval> | null = null;
 	/** Per-action instance state for dial browsing and build data */
 	private actionStates = new Map<string, BestItemState>();
+	/** Tap vs hold on keys and the dial push */
+	private hold = new HoldDetector((id) => this.backToAuto(id));
 	private buildPromise: Promise<ItemBuild | null> | null = null;
 	/** Cooldown after a failed build fetch (stop infinite retry spam) */
 	private buildFailedUntil = 0;
@@ -70,6 +77,7 @@ export class BestItem extends SingletonAction {
 
 	override onWillDisappear(ev: WillDisappearEvent): void | Promise<void> {
 		this.actionStates.delete(ev.action.id);
+		this.hold.cancel(ev.action.id);
 		if (this.actions.length === 0) {
 			this.stopPolling();
 			this.buildFailedUntil = 0;
@@ -77,7 +85,43 @@ export class BestItem extends SingletonAction {
 	}
 
 	override onDialRotate(ev: DialRotateEvent): void | Promise<void> {
-		const state = this.getState(ev.action.id);
+		this.stepBrowse(ev.action.id, ev.payload.ticks > 0 ? 1 : -1);
+	}
+
+	/**
+	 * Key: tap steps forward through the build (a key has no dial to rotate),
+	 * hold (0.5s) goes back to "next item to buy". The dial push does the same:
+	 * tap refreshes, hold returns to the automatic view.
+	 */
+	override onKeyDown(ev: KeyDownEvent): void {
+		this.hold.down(ev.action.id);
+	}
+
+	override onKeyUp(ev: KeyUpEvent): void {
+		if (this.hold.up(ev.action.id)) this.stepBrowse(ev.action.id, 1);
+	}
+
+	override onDialDown(ev: DialDownEvent): void {
+		this.hold.down(ev.action.id);
+	}
+
+	override onDialUp(ev: DialUpEvent): void {
+		if (this.hold.up(ev.action.id)) {
+			this.updateAll().catch((e) => logger.error(`updateAll error: ${e}`));
+		}
+	}
+
+	/** Hold: leave browse mode and show the next item to buy again. */
+	private backToAuto(actionId: string): void {
+		this.getState(actionId).browseIndex = -1;
+		const a = this.actions.find((x) => x.id === actionId);
+		if (a?.isKey()) a.showOk().catch(() => {});
+		this.updateAll().catch((e) => logger.error(`updateAll error: ${e}`));
+	}
+
+	/** Move the browse cursor one slot; -1 is the automatic "next item" view. */
+	private stepBrowse(actionId: string, dir: 1 | -1): void {
+		const state = this.getState(actionId);
 		if (!state.currentBuild || state.currentBuild.fullBuild.length === 0) return;
 
 		const len = state.currentBuild.fullBuild.length;
@@ -87,9 +131,9 @@ export class BestItem extends SingletonAction {
 		const minSlot = isSupport ? 1 : 0;
 		if (state.browseIndex === -1) {
 			// Exiting auto mode
-			state.browseIndex = ev.payload.ticks > 0 ? minSlot : len;
+			state.browseIndex = dir > 0 ? minSlot : len;
 		} else {
-			state.browseIndex += ev.payload.ticks > 0 ? 1 : -1;
+			state.browseIndex += dir;
 			if (state.browseIndex > len) state.browseIndex = minSlot;
 			if (state.browseIndex < minSlot) state.browseIndex = len;
 		}
