@@ -235,3 +235,18 @@ export function mergePlan(
 	}
 	return ordered.slice(0, size);
 }
+
+const popularityCache = new WeakMap<PathData, Map<number, number>>();
+
+/** Games in which each item of the pool appears, across every path entry (a ranking, not a win rate). */
+export function itemPopularity(data: PathData): Map<number, number> {
+	let m = popularityCache.get(data);
+	if (!m) {
+		m = new Map();
+		for (const entries of Object.values(data.steps)) {
+			for (const [s, g] of entries) for (const id of ids(s)) m.set(id, (m.get(id) ?? 0) + g);
+		}
+		popularityCache.set(data, m);
+	}
+	return m;
+}

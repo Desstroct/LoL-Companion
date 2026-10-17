@@ -37,6 +37,8 @@ export interface Prefs {
 	adaptiveItems?: boolean;
 	/** Best Item follows the most played path from the items already owned. */
 	conditionalItems?: boolean;
+	/** Best Item suggests anti-heal / penetration against what the enemy team owns. */
+	situationalItems?: boolean;
 }
 
 interface NumSpec {
@@ -61,6 +63,7 @@ const NUM_SPECS = {
 const FLAG_DEFAULTS = {
 	adaptiveItems: true,
 	conditionalItems: true,
+	situationalItems: true,
 } as const satisfies Partial<Record<keyof Prefs, boolean>>;
 
 export type NumericPref = keyof typeof NUM_SPECS;

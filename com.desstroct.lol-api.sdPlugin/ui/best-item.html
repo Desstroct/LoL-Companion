@@ -23,6 +23,11 @@
     </sdpi-item>
     <div class="hint">Picks the most played continuation of the items you hold (any purchase order), so a different first item changes the rest. The % in the title is the share of players who continue that way. Off = one fixed build.</div>
 
+    <sdpi-item label="Situational">
+        <sdpi-checkbox setting="situationalItems" global default="true" label="Suggest anti-heal / penetration against the enemy items"></sdpi-checkbox>
+    </sdpi-item>
+    <div class="hint">When 2+ enemies own life steal or spell vamp, or 3+ stack armor or magic resist, an item from your own build pool that answers it takes your last slot (or moves up if already planned). Nothing is suggested if you already own one. Title: vsHEAL, vsARMOR, vsMR.</div>
+
     <sdpi-item label="Adaptive order">
         <sdpi-checkbox setting="adaptiveItems" global default="true" label="Bring a defensive item forward when I am behind"></sdpi-checkbox>
     </sdpi-item>

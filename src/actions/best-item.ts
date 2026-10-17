@@ -20,7 +20,8 @@ import { getItemIcon, prefetchItemIcons } from "../services/lol-icons";
 import { HoldDetector } from "../services/hold";
 import { flagPref } from "../services/prefs";
 import { assessGameState, adaptOrderToState, type GameState } from "../services/game-state";
-import { cachedUniverse, mergePlan, planPath, PATH_MAX_DEPTH, type PathStep } from "../services/item-paths";
+import { cachedUniverse, itemPopularity, mergePlan, planPath, PATH_MAX_DEPTH, type PathStep } from "../services/item-paths";
+import { detectNeeds, suggest, placeItem, NEED_TAG, type Need } from "../services/situational";
 
 const logger = streamDeck.logger.createScope("BestItem");
 
@@ -360,7 +361,11 @@ export class BestItem extends SingletonAction {
 					enemyType,
 				})
 				: { build: bootsAdapted, changed: false };
-			const build = order.build;
+			// Situational item against what the enemy team owns (can be switched off)
+			const situation = flagPref("situationalItems")
+				? planSituational(state.currentBuild, state.currentStyle, order.build, playerItemIds, enemies)
+				: null;
+			const build = situation ? situation.build : order.build;
 
 			const styleLabel = state.currentStyle ? ` · ${state.currentStyle.toUpperCase()}` : "";
 
@@ -408,7 +413,11 @@ export class BestItem extends SingletonAction {
 				// ── Browse mode: slot N maps to build[N-1] ──
 				displayItemIdx = state.browseIndex - 1;
 				displayItemId = build[displayItemIdx];
-				displaySlotLabel = slotLabel(`ITEM ${displayItemIdx + 1}/${build.length}`, state.currentStyle, order.changed ? "SAFE" : null);
+				displaySlotLabel = slotLabel(
+					`ITEM ${displayItemIdx + 1}/${build.length}`,
+					state.currentStyle,
+					situation && displayItemId === situation.item ? NEED_TAG[situation.need] : order.changed ? "SAFE" : null,
+				);
 				isNextToBuy = false;
 			} else {
 				// ── Auto mode: find next item to buy ──
@@ -439,7 +448,9 @@ export class BestItem extends SingletonAction {
 				displaySlotLabel = slotLabel(
 					`NEXT ${nextIdx + 1}/${build.length}`,
 					state.currentStyle,
-					order.changed ? "SAFE" : share !== undefined ? `${Math.round(share * 100)}%` : null,
+					situation && displayItemId === situation.item
+						? NEED_TAG[situation.need]
+						: order.changed ? "SAFE" : share !== undefined ? `${Math.round(share * 100)}%` : null,
 				);
 				isNextToBuy = true;
 			}
@@ -623,6 +634,35 @@ function planBuild(
 	const boots = current.fullBuild.find((id) => dataDragon.isBootsItem(id)) ?? data.boots[0] ?? null;
 	const build = mergePlan(current.fullBuild, owned, steps, boots, data.bootsSlot, (id) => dataDragon.isBootsItem(id));
 	return { build, steps };
+}
+
+/**
+ * Anti-heal / penetration from what the enemy team owns (public). Only items from this
+ * champion's own pool are suggested, and nothing when an owned item already answers the
+ * need; see situational.ts.
+ */
+function planSituational(
+	current: ItemBuild,
+	style: "ap" | "ad" | null,
+	base: number[],
+	playerItemIds: Set<number>,
+	enemies: GamePlayer[],
+): { build: number[]; item: number; need: Need } | null {
+	const data = current.paths;
+	if (!data) return null;
+
+	const lookups = {
+		tagsOf: (id: number) => dataDragon.getItem(String(id))?.tags ?? [],
+		descriptionOf: (id: number) => dataDragon.getItem(String(id))?.description ?? "",
+	};
+	const needs = detectNeeds(enemies.map((e) => e.items.map((i) => i.itemID)), lookups.tagsOf);
+	if (needs.length === 0) return null;
+
+	const pick = suggest(needs, cachedUniverse(data), itemPopularity(data), [...playerItemIds], style, lookups);
+	if (!pick) return null;
+
+	const placed = placeItem(base, pick.item, (id) => isItemOwned(id, playerItemIds), (id) => dataDragon.isBootsItem(id));
+	return placed ? { build: placed, item: pick.item, need: pick.need } : null;
 }
 
 /** Swap the boots slot to counter the enemy's dominant damage type. */
