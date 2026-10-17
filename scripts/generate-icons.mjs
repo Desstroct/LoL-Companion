@@ -67,19 +67,24 @@ async function getLatestDDVersion() {
  * Create a key image from a source image buffer.
  * Composites the LoL asset onto a dark blue background with gold border.
  */
-async function createKeyImage(sourceBuffer, outDir, baseName = 'key', size1x = 72) {
-  ensureDir(outDir);
-  const size2x = size1x * 2;
+/** Dark blue key background with the gold border shared by every key image. */
+function keyFrameSvg(size2x) {
   const borderWidth = 3;
-  const innerPadding = Math.round(size2x * 0.1);
   const cornerRadius = 14;
-
-  // Create dark background with gold border
-  const bgSvg = `<svg width="${size2x}" height="${size2x}">
+  return `<svg width="${size2x}" height="${size2x}">
     <rect x="0" y="0" width="${size2x}" height="${size2x}" rx="${cornerRadius}" ry="${cornerRadius}" fill="${DARK_BLUE}"/>
     <rect x="${borderWidth}" y="${borderWidth}" width="${size2x - borderWidth * 2}" height="${size2x - borderWidth * 2}"
       rx="${cornerRadius - borderWidth}" ry="${cornerRadius - borderWidth}" stroke="${GOLD}" stroke-width="${borderWidth}" fill="none"/>
   </svg>`;
+}
+
+async function createKeyImage(sourceBuffer, outDir, baseName = 'key', size1x = 72) {
+  ensureDir(outDir);
+  const size2x = size1x * 2;
+  const innerPadding = Math.round(size2x * 0.1);
+
+  // Create dark background with gold border
+  const bgSvg = keyFrameSvg(size2x);
 
   const bg = await sharp(Buffer.from(bgSvg)).png().toBuffer();
 
@@ -247,13 +252,40 @@ const SIDEBAR_GLYPHS = {
   'coach-insights': '<path d="M6 35.5 H34"/><g fill="#FFFFFF" stroke="none"><rect x="7" y="22" width="6" height="11"/><rect x="17" y="14" width="6" height="19"/><rect x="27" y="5" width="6" height="28"/></g>',
 };
 
-async function createGlyphIcon(glyph, outDir, baseName = 'icon', size1x = 20) {
-  ensureDir(outDir);
-  const size2x = size1x * 2;
-  const svg = Buffer.from(
+function glyphSvg(glyph) {
+  return Buffer.from(
     '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40" fill="none" stroke="#FFFFFF" ' +
     'stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round">' + glyph + '</svg>',
   );
+}
+
+/**
+ * Default key image (State image, 72×72 / 144×144): the same dark-blue, gold-framed
+ * tile as the other simple keys, with the white glyph centred. This is what the key
+ * shows whenever the action has nothing live to display (e.g. out of game).
+ */
+async function createGlyphKeyImage(glyph, outDir, baseName = 'key', size1x = 72) {
+  ensureDir(outDir);
+  const size2x = size1x * 2;
+  const glyphSize = Math.round(size2x * 0.56);
+  const bg = await sharp(Buffer.from(keyFrameSvg(size2x))).png().toBuffer();
+  const g = await sharp(glyphSvg(glyph), { density: 72 * (glyphSize * 4 / 40) })
+    .resize(glyphSize, glyphSize)
+    .png()
+    .toBuffer();
+  const offset = Math.round((size2x - glyphSize) / 2);
+  const buf2x = await sharp(bg).composite([{ input: g, left: offset, top: offset }]).png().toBuffer();
+  const buf1x = await sharp(buf2x).resize(size1x, size1x).png().toBuffer();
+
+  fs.writeFileSync(path.join(outDir, `${baseName}.png`), buf1x);
+  fs.writeFileSync(path.join(outDir, `${baseName}@2x.png`), buf2x);
+  console.log(`  ✓ ${baseName}.png (${size1x}×${size1x}) + @2x (${size2x}×${size2x}) — white glyph on the shared key frame`);
+}
+
+async function createGlyphIcon(glyph, outDir, baseName = 'icon', size1x = 20) {
+  ensureDir(outDir);
+  const size2x = size1x * 2;
+  const svg = glyphSvg(glyph);
   const render = (size) => sharp(svg, { density: 72 * (size * 8 / 40) })
     .resize(size, size)
     .png()
@@ -381,6 +413,15 @@ async function main() {
   for (const [actionName, url] of todo) {
     const outDir = path.join(IMGS, 'actions', actionName);
     console.log(`\n${actionName}:`);
+
+    // Glyph actions use the same simple white-on-dark look as the other keys,
+    // both for the key image and the list icon: nothing to download.
+    if (SIDEBAR_GLYPHS[actionName]) {
+      await createGlyphKeyImage(SIDEBAR_GLYPHS[actionName], outDir, 'key', 72);
+      await createGlyphIcon(SIDEBAR_GLYPHS[actionName], outDir, 'icon', 20);
+      continue;
+    }
+
     console.log(`  ↓ ${url}`);
 
     try {
