@@ -10,6 +10,7 @@ import { gameMode } from "../services/game-mode";
 import { getChampionIconByName } from "../services/lol-icons";
 import type { GamePlayer } from "../types/lol";
 import { numPref } from "../services/prefs";
+import { duelRecord, formatDuel, isFed, type DuelRecord } from "../services/lane-events";
 
 const logger = streamDeck.logger.createScope("LaneIntel");
 
@@ -37,6 +38,8 @@ function fmtG(g: number): string {
 export class LaneIntel extends SingletonAction {
 	private pollInterval: ReturnType<typeof setInterval> | null = null;
 	private lastDisplay = new Map<string, string>();
+	/** Log the kill-feed name mismatch once per game, not every poll */
+	private warnedUnmatched = false;
 
 	override onWillAppear(ev: WillAppearEvent): void | Promise<void> {
 		this.startPolling();
@@ -73,6 +76,7 @@ export class LaneIntel extends SingletonAction {
 	}
 
 	private async showSimple(level: string, items = "", spike = ""): Promise<void> {
+		if (level === "No game") this.warnedUnmatched = false;
 		for (const a of this.actions) {
 			this.lastDisplay.set(a.id, "");
 			if (a.isDial()) {
@@ -123,6 +127,11 @@ export class LaneIntel extends SingletonAction {
 		const barValue = total > 0 ? Math.round((myVal / total) * 100) : 50;
 
 		// ── CS differential (public scoreboard data) ──
+		// ── Duel record: kills between you and your lane opponent (public kill feed) ──
+		const duel = duelRecord(allData.events?.Events ?? [], me, enemy, allData.allPlayers);
+		const duelStr = formatDuel(duel);
+		this.warnIfUnmatched(duel);
+
 		const csDiff = me.scores.creepScore - enemy.scores.creepScore;
 		const csSign = csDiff > 0 ? "+" : "";
 		const csStr = csDiff === 0 ? "CS even" : `CS ${csSign}${csDiff}`;
@@ -148,6 +157,9 @@ export class LaneIntel extends SingletonAction {
 			} else if (mySpike) {
 				spikeStr = `✓ You hit ${mySpike} first`;
 				spikeColor = GREEN;
+			} else if (isFed(enemy)) {
+				spikeStr = `⚠ Foe fed ${enemy.scores.kills}/${enemy.scores.deaths}`;
+				spikeColor = RED;
 			} else if (foeLevel - myLevel >= 2) {
 				spikeStr = "⚠ Level deficit";
 				spikeColor = RED;
@@ -161,7 +173,7 @@ export class LaneIntel extends SingletonAction {
 		}
 
 		// ── Render (dedup) ──
-		const displayKey = `${enemy.championName}|${levelStr}|${statStr}|${spikeStr}`;
+		const displayKey = `${enemy.championName}|${levelStr}|${statStr}|${spikeStr}|${duelStr}`;
 		const icon = enemy.championName ? await getChampionIconByName(enemy.championName) : null;
 
 		for (const a of this.actions) {
@@ -171,7 +183,13 @@ export class LaneIntel extends SingletonAction {
 			if (a.isDial()) {
 				await a.setFeedback({
 					champ_icon: icon ?? "",
-					title: `VS ${enemy.championName.toUpperCase().slice(0, 12)}`,
+					// With a duel on record the name is shortened to make room: "VS ZED 1-2"
+					title: duelStr
+						? {
+							value: `VS ${enemy.championName.toUpperCase().slice(0, 8)} ${duelStr}`,
+							color: duel.myKills > duel.foeKills ? GREEN : duel.myKills === duel.foeKills ? GRAY : RED,
+						}
+						: `VS ${enemy.championName.toUpperCase().slice(0, 12)}`,
 					level_text: { value: levelStr, color: levelColor },
 					items_text: { value: statStr, color: statColor },
 					value_bar: {
@@ -190,6 +208,17 @@ export class LaneIntel extends SingletonAction {
 				await a.setTitle(`${myLevel}v${foeLevel}${diffShort}\n${alertShort || csShort}`);
 			}
 		}
+	}
+
+	/**
+	 * The feed has used several name formats over time. When it reports kills
+	 * but none match anyone in the game, say so once: otherwise the duel record
+	 * would just never appear and nothing would explain why.
+	 */
+	private warnIfUnmatched(d: DuelRecord): void {
+		if (this.warnedUnmatched || d.totalKills < 3 || d.resolvedKills > 0) return;
+		this.warnedUnmatched = true;
+		logger.warn(`${d.totalKills} kill events but none matched a player name — duel record unavailable`);
 	}
 
 	/** Find the enemy player assigned to the same position as us. */
