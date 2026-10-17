@@ -229,6 +229,41 @@ function getAssetUrls(ddVersion) {
   };
 }
 
+// ─────────────────── Action list icons (Elgato spec) ───────────────────
+
+/**
+ * Elgato requires an action's list icon (manifest "Icon") to be monochrome
+ * #FFFFFF on a transparent background, 20x20 and 40x40 (@2x). A resized
+ * photographic asset can never meet that, so list icons are bold white glyphs
+ * drawn on a 40x40 grid. Actions without an entry here keep their current
+ * icon.png untouched.
+ */
+const SIDEBAR_GLYPHS = {
+  // Lane Intel → an eye: watching your lane opponent
+  'lane-intel': '<path d="M3 20 Q20 5 37 20 Q20 35 3 20 Z"/><circle cx="20" cy="20" r="5.5" fill="#FFFFFF"/>',
+  // Comp Check → two overlapping circles: the two damage profiles of a team
+  'comp-check': '<circle cx="14.5" cy="20" r="10.5"/><circle cx="25.5" cy="20" r="10.5"/>',
+  // Coach Insights → rising bars: your trend over time
+  'coach-insights': '<path d="M6 35.5 H34"/><g fill="#FFFFFF" stroke="none"><rect x="7" y="22" width="6" height="11"/><rect x="17" y="14" width="6" height="19"/><rect x="27" y="5" width="6" height="28"/></g>',
+};
+
+async function createGlyphIcon(glyph, outDir, baseName = 'icon', size1x = 20) {
+  ensureDir(outDir);
+  const size2x = size1x * 2;
+  const svg = Buffer.from(
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40" fill="none" stroke="#FFFFFF" ' +
+    'stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round">' + glyph + '</svg>',
+  );
+  const render = (size) => sharp(svg, { density: 72 * (size * 8 / 40) })
+    .resize(size, size)
+    .png()
+    .toBuffer();
+
+  fs.writeFileSync(path.join(outDir, `${baseName}.png`), await render(size1x));
+  fs.writeFileSync(path.join(outDir, `${baseName}@2x.png`), await render(size2x));
+  console.log(`  ✓ ${baseName}.png (${size1x}×${size1x}) + @2x (${size2x}×${size2x}) — white glyph on transparent`);
+}
+
 // ─────────────────── Keystone Rune Icons ───────────────────
 
 /**
@@ -356,7 +391,11 @@ async function main() {
       await createKeyImage(buf, outDir, 'key', 72);
 
       // Sidebar icon (20×20 / 40×40) — just the asset resized
-      await createSidebarIcon(buf, outDir, 'icon', 20);
+      if (SIDEBAR_GLYPHS[actionName]) {
+        await createGlyphIcon(SIDEBAR_GLYPHS[actionName], outDir, 'icon', 20);
+      } else {
+        console.log('  - icon.png kept: no glyph defined (a resized game asset would break the white-on-transparent rule)');
+      }
     } catch (err) {
       console.log(`  ✗ Failed: ${err.message}`);
       console.log(`  → Keeping existing icons for ${actionName}`);
