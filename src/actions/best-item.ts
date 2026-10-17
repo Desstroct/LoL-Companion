@@ -18,6 +18,8 @@ import type { ItemBuild } from "../services/item-builds";
 import { dataDragon } from "../services/data-dragon";
 import { getItemIcon, prefetchItemIcons } from "../services/lol-icons";
 import { HoldDetector } from "../services/hold";
+import { flagPref } from "../services/prefs";
+import { assessGameState, adaptOrderToState, type GameState } from "../services/game-state";
 
 const logger = streamDeck.logger.createScope("BestItem");
 
@@ -59,6 +61,8 @@ export class BestItem extends SingletonAction {
 	private buildPromise: Promise<ItemBuild | null> | null = null;
 	/** Cooldown after a failed build fetch (stop infinite retry spam) */
 	private buildFailedUntil = 0;
+	/** How the game is going; kept between polls for the hysteresis */
+	private gameState: GameState = "even";
 
 	override onWillAppear(ev: WillAppearEvent): void | Promise<void> {
 		this.startPolling();
@@ -182,6 +186,7 @@ export class BestItem extends SingletonAction {
 		if (!allData) {
 			// Reset state for next game
 			this.buildFailedUntil = 0;
+			this.gameState = "even";
 			for (const s of this.actionStates.values()) {
 				if (s.currentChampion) {
 					s.currentChampion = null;
@@ -253,6 +258,9 @@ export class BestItem extends SingletonAction {
 		// Detect enemy team's damage type from their actual in-game items
 		const enemies = allData.allPlayers.filter(p => p.team !== me.team);
 		const enemyType = detectEnemyDamageType(enemies);
+
+		// How the game is going, from the public scoreboard (see game-state.ts)
+		this.gameState = assessGameState(me, allData.allPlayers, allData.gameData?.gameTime ?? 0, this.gameState).state;
 
 		for (const a of this.actions) {
 			const state = this.getState(a.id);
@@ -335,9 +343,20 @@ export class BestItem extends SingletonAction {
 			// Adapt boots to enemy damage type when player hasn't bought boots yet
 			const rawBuild = state.currentBuild.fullBuild;
 			const playerHasBoots = rawBuild.some(id => playerItemIds.has(id) && getTier2Boots().has(id));
-			const build = (!playerHasBoots && enemyType)
+			const bootsAdapted = (!playerHasBoots && enemyType)
 				? adaptBootsToEnemy(rawBuild, enemyType)
 				: rawBuild;
+
+			// Behind: bring a defensive item already in the build forward (can be switched off)
+			const order = flagPref("adaptiveItems")
+				? adaptOrderToState(bootsAdapted, this.gameState, {
+					isOwned: (id) => isItemOwned(id, playerItemIds),
+					tagsOf: (id) => dataDragon.getItem(String(id))?.tags ?? [],
+					isBoots: (id) => dataDragon.isBootsItem(id),
+					enemyType,
+				})
+				: { build: bootsAdapted, changed: false };
+			const build = order.build;
 
 			const styleLabel = state.currentStyle ? ` · ${state.currentStyle.toUpperCase()}` : "";
 
@@ -385,7 +404,7 @@ export class BestItem extends SingletonAction {
 				// ── Browse mode: slot N maps to build[N-1] ──
 				displayItemIdx = state.browseIndex - 1;
 				displayItemId = build[displayItemIdx];
-				displaySlotLabel = `Item ${displayItemIdx + 1}/${build.length}${styleLabel}`;
+				displaySlotLabel = `Item ${displayItemIdx + 1}/${build.length}${styleLabel}${order.changed ? " · SAFE" : ""}`;
 				isNextToBuy = false;
 			} else {
 				// ── Auto mode: find next item to buy ──
@@ -411,7 +430,7 @@ export class BestItem extends SingletonAction {
 
 				displayItemId = build[nextIdx];
 				displayItemIdx = nextIdx;
-				displaySlotLabel = `NEXT (${nextIdx + 1}/${build.length})${styleLabel}`;
+				displaySlotLabel = `NEXT (${nextIdx + 1}/${build.length})${styleLabel}${order.changed ? " · SAFE" : ""}`;
 				isNextToBuy = true;
 			}
 
