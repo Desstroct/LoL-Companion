@@ -8,6 +8,7 @@ import {
 import streamDeck from "@elgato/streamdeck";
 import { lcuConnector } from "../services/lcu-connector";
 import { lcuApi } from "../services/lcu-api";
+import { getPref, setPref } from "../services/prefs";
 import type { GameflowPhase } from "../types/lol";
 
 const logger = streamDeck.logger.createScope("AutoAccept");
@@ -31,10 +32,22 @@ export class AutoAccept extends SingletonAction<AutoAcceptSettings> {
 	private enabled = true; // On by default
 	private lastPhase: GameflowPhase = "None";
 	private hasAcceptedCurrent = false;
+	private prefsReady: Promise<void> | null = null;
+
+	/**
+	 * The toggle lives in global settings so it survives a plugin restart: a
+	 * silent reset to ON would start accepting matches the user had turned off.
+	 * Every instance waits for the same load before polling starts.
+	 */
+	private loadPrefs(fallback: boolean): Promise<void> {
+		this.prefsReady ??= getPref("autoAcceptEnabled").then((saved) => {
+			this.enabled = saved ?? fallback;
+		});
+		return this.prefsReady;
+	}
 
 	override async onWillAppear(ev: WillAppearEvent<AutoAcceptSettings>): Promise<void> {
-		const settings = ev.payload.settings;
-		this.enabled = settings.enabled !== false; // default true
+		await this.loadPrefs(ev.payload.settings.enabled !== false); // default true
 		// Always keep polling alive — auto-accept must work even when
 		// the user navigates to a different Stream Deck page.
 		this.startPolling();
@@ -50,9 +63,9 @@ export class AutoAccept extends SingletonAction<AutoAcceptSettings> {
 		// even when the action is not visible (user on another page).
 	}
 
-	override async onKeyDown(ev: KeyDownEvent<AutoAcceptSettings>): Promise<void> {
+	override async onKeyDown(_ev: KeyDownEvent<AutoAcceptSettings>): Promise<void> {
 		this.enabled = !this.enabled;
-		await ev.action.setSettings({ enabled: this.enabled });
+		await setPref("autoAcceptEnabled", this.enabled);
 		logger.info(`Auto-accept ${this.enabled ? "enabled" : "disabled"}`);
 		await this.renderAll();
 	}
@@ -97,6 +110,7 @@ export class AutoAccept extends SingletonAction<AutoAcceptSettings> {
 				// Flash "Accepted" briefly
 				for (const a of this.actions) {
 					await a.setTitle("Accepted\n✅");
+					if (a.isKey()) await a.showOk();
 				}
 				// Reset display after 2 seconds
 				this.renderTimeout = setTimeout(() => {
@@ -105,6 +119,7 @@ export class AutoAccept extends SingletonAction<AutoAcceptSettings> {
 				}, 2000);
 			} else {
 				logger.warn("Failed to accept ready check");
+				for (const a of this.actions) await a.showAlert();
 			}
 		} else if (phase !== "ReadyCheck" && this.pollFast) {
 			// Slow back down outside ReadyCheck

@@ -20,6 +20,7 @@ import { championStats, ChampionStats } from "../services/champion-stats";
 import { getChampionIcon, prefetchChampionIcons } from "../services/lol-icons";
 import { findEnemyLaner, getUnavailableAliases } from "../services/champ-select-utils";
 import { playerProfile } from "../services/player-profile";
+import { getPref, setPref } from "../services/prefs";
 
 const logger = streamDeck.logger.createScope("SmartPick");
 
@@ -60,8 +61,7 @@ export class SmartPick extends SingletonAction<SmartPickSettings> {
 			if (role) {
 				this.cachedRole = role;
 			} else {
-				const global = await streamDeck.settings.getGlobalSettings<{ smartPickRole?: string }>();
-				this.cachedRole = global.smartPickRole;
+				this.cachedRole = await getPref("smartPickRole");
 			}
 		}
 
@@ -83,7 +83,7 @@ export class SmartPick extends SingletonAction<SmartPickSettings> {
 	override async onDidReceiveSettings(ev: DidReceiveSettingsEvent<SmartPickSettings>): Promise<void> {
 		const { role } = ev.payload.settings;
 		if (role !== undefined) this.cachedRole = role;
-		await streamDeck.settings.setGlobalSettings({ smartPickRole: this.cachedRole });
+		await setPref("smartPickRole", this.cachedRole);
 	}
 
 	override onWillDisappear(ev: WillDisappearEvent<SmartPickSettings>): void | Promise<void> {
