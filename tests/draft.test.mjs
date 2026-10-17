@@ -1,0 +1,118 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { loadTs, fixture } from "./helpers/load.mjs";
+import { STREAMDECK, DISK_CACHE, THROTTLED_FETCH, dataDragonStub, champKey } from "./helpers/stubs.mjs";
+
+const { rankBanThreats, parseLaneTier, eligibleBlind, BLIND_MIN_GAMES } = await loadTs("src/services/draft-scoring.ts");
+
+const M = (alias, winRateVs, games) => ({ alias, name: alias, winRateVs, games });
+
+test("bans: a feared but almost never met champion ranks behind a common threat", () => {
+  const t = rankBanThreats([M("rare_hard", 40, 10), M("common_mild", 46, 1000), M("common_even", 50, 1000), M("common_good", 56, 1000)]);
+  assert.deepEqual(t.map((x) => x.alias), ["common_mild", "common_even", "rare_hard"]);
+  assert.ok(!t.some((x) => x.alias === "common_good"), "an opponent that does not hurt is never proposed");
+});
+
+test("bans: impact is share x harm, share is a percentage of games", () => {
+  const [top] = rankBanThreats([M("rare_hard", 40, 10), M("common_mild", 46, 1000), M("common_even", 50, 1000)]);
+  assert.ok(Math.abs(top.share - (1000 / 2010) * 100) < 0.01);
+  assert.ok(Math.abs(top.impact - (top.share / 100) * top.harm) < 1e-3);
+});
+
+test("bans: degenerate inputs", () => {
+  assert.deepEqual(rankBanThreats([]), []);
+  assert.deepEqual(rankBanThreats([M("a", 50, 100), M("b", 50, 100)]), [], "everyone equal: no ban helps");
+  const input = [M("a", 40, 10), M("b", 46, 1000)];
+  const snap = JSON.stringify(input);
+  rankBanThreats(input);
+  assert.equal(JSON.stringify(input), snap, "input is not mutated");
+});
+
+test("bans on the recorded Darius matchups propose frequent threats, not 0.1% ones", () => {
+  const counters = fixture("counters-darius-top.json").counters
+    .filter((x) => x.cid && x.n >= 50)
+    .map((x) => ({ alias: String(x.cid), name: String(x.cid), winRateVs: x.vsWr, games: x.n }));
+  const bans = rankBanThreats(counters);
+  assert.ok(bans.slice(0, 3).every((t) => t.share >= 1), `top 3 shares: ${bans.slice(0, 3).map((t) => t.share)}`);
+  assert.ok(bans.every((t, i) => i === 0 || bans[i - 1].impact >= t.impact), "sorted by impact");
+  assert.ok(bans.every((t) => t.impact > 0));
+  // the old ranking (lowest win rate, 100+ games) lands on rare matchups
+  const old = [...counters].filter((x) => x.games >= 100).sort((a, b) => a.winRateVs - b.winRateVs).slice(0, 3);
+  const total = counters.reduce((s, x) => s + x.games, 0);
+  assert.ok(old.every((x) => (x.games / total) * 100 < 1), "the lowest-win-rate ranking proposes champions seen in under 1% of games");
+});
+
+test("tier list: parsed per lane, unknown champions dropped, empty payloads tolerated", () => {
+  const champs = fixture("champions.json").champions;
+  const byKey = new Map(champs.map((c) => [c.key, { alias: c.id.toLowerCase(), name: c.name }]));
+  const resolve = (k) => byKey.get(k) ?? null;
+  const rows = parseLaneTier(fixture("tier-middle.json"), "middle", resolve);
+  assert.ok(rows.length > 30);
+  assert.ok(rows.every((r) => r.alias && r.name && Number.isFinite(r.wr) && Number.isFinite(r.games)));
+  assert.ok(eligibleBlind(rows).length >= 10);
+  assert.ok(eligibleBlind(rows).every((r) => r.games >= BLIND_MIN_GAMES));
+  assert.equal(parseLaneTier({ tier: { 1: { lane: { top: { cid: { 99999: { wr: 50, pr: 1, games: 9999 } } } } } } }, "top", resolve).length, 0);
+  assert.equal(parseLaneTier({}, "top", resolve).length, 0);
+  assert.equal(parseLaneTier({ tier: { 1: { lane: {} } } }, "top", resolve).length, 0);
+});
+
+// ───────────── champion-stats on the same data ─────────────
+globalThis.__sd = { store: {}, writes: [], listener: null, logs: [] };
+globalThis.__w = {};
+const stats = await loadTs("src/services/champion-stats.ts", {
+  "@elgato/streamdeck": STREAMDECK,
+  "data-dragon": dataDragonStub(),
+  "lolalytics-throttle": THROTTLED_FETCH,
+  "disk-cache": DISK_CACHE,
+  "player-profile": "export const UNKNOWN_CHAMPION_PENALTY = -1;",
+  prefs: "export const numPref = (k) => (globalThis.__w ?? {})[k] ?? 1;",
+});
+globalThis.__fetch = async (url) => {
+  if (url.includes("ep=counter") && url.includes("c=darius")) return fixture("counters-darius-top.json");
+  if (url.includes("ep=tier") && url.includes("lane=middle")) return fixture("tier-middle.json");
+  return null;
+};
+const cs = new stats.ChampionStats();
+const allies = [champKey("Lee Sin"), champKey("Jinx")];
+const personal = new Map([[champKey("Ahri"), { bonus: 3, comfort: true }]]);
+
+test("ban threats come from the matchup data, ranked by impact", async () => {
+  const bans = await cs.getBanThreats("darius", "top");
+  assert.ok(bans.length > 10);
+  assert.ok(bans.slice(0, 3).every((t) => t.share >= 1));
+});
+
+test("a pick score is counter + synergy + personal, with a penalty for never-played champions", async () => {
+  globalThis.__w = {};
+  const picks = await cs.getBestOverallPick(["darius"], "top", allies, personal);
+  assert.ok(picks.length > 10);
+  assert.ok(picks.every((p, i) => i === 0 || picks[i - 1].score >= p.score));
+  assert.ok(picks.every((p) => Math.abs(p.score - (p.counter + p.synergy + p.personal)) < 0.011));
+  assert.ok(picks.filter((p) => p.name !== "Ahri").every((p) => p.personal === -1));
+});
+
+test("blind picks rank the lane tier list with the same synergy and personal parts", async () => {
+  globalThis.__w = {};
+  const blind = await cs.getBlindPicks("middle", allies, personal);
+  assert.ok(blind.length >= 15);
+  assert.ok(blind.every((p, i) => i === 0 || blind[i - 1].score >= p.score));
+  assert.ok(blind.every((p) => p.details.startsWith("tier ") && Math.abs(p.score - (p.counter + p.synergy + p.personal)) < 0.011));
+  const ahri = blind.find((p) => p.name === "Ahri");
+  if (ahri) assert.ok(blind.findIndex((p) => p.name === "Ahri") <= [...blind].sort((a, b) => b.counter - a.counter).findIndex((p) => p.name === "Ahri"), "mastery lifts Ahri");
+  const calls = (globalThis.__fetchCalls ?? []).length;
+  await cs.getBlindPicks("middle", allies, personal);
+  assert.equal((globalThis.__fetchCalls ?? []).length, calls, "the second call comes from the cache");
+});
+
+test("the weights scale the two unmeasured parts and never touch the measured one", async () => {
+  const run = async (w) => { globalThis.__w = w; return cs.getBestOverallPick(["darius"], "top", allies, personal); };
+  const w1 = await run({ synergyWeight: 1, personalWeight: 1 });
+  const w0 = await run({ synergyWeight: 0, personalWeight: 0 });
+  const w2 = await run({ synergyWeight: 2, personalWeight: 2 });
+  globalThis.__w = {};
+  const by = (r) => new Map(r.map((p) => [p.name, p]));
+  const [m1, m0, m2] = [by(w1), by(w0), by(w2)];
+  assert.ok(w0.every((p) => p.synergy === 0 && p.personal === 0 && Math.abs(p.score - p.counter) < 0.011), "weight 0: the measured win rate alone");
+  assert.ok([...m1.keys()].every((n) => Math.abs(m2.get(n).synergy - 2 * m1.get(n).synergy) < 0.02 && Math.abs(m2.get(n).personal - 2 * m1.get(n).personal) < 0.02), "weight 2 doubles them");
+  assert.ok([...m1.keys()].every((n) => m0.get(n).counter === m1.get(n).counter && m2.get(n).counter === m1.get(n).counter), "the measured part never depends on the weights");
+});
