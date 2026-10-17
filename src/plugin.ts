@@ -70,6 +70,7 @@ import { championStats } from "./services/champion-stats";
 import { itemBuilds } from "./services/item-builds";
 import { runeData } from "./services/rune-data";
 import { playerProfile } from "./services/player-profile";
+import { loadPrefs } from "./services/prefs";
 
 streamDeck.logger.setLevel("info");
 
@@ -103,6 +104,7 @@ process.on("beforeExit", () => { flushCaches(); });
 
 async function init() {
 	logger.info("LoL Companion plugin starting...");
+	await loadPrefs();
 
 	// Initialize Data Dragon with retry (network may be slow on startup)
 	for (let attempt = 1; attempt <= 3; attempt++) {

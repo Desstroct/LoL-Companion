@@ -9,17 +9,13 @@ import { gameClient } from "../services/game-client";
 import { gameMode } from "../services/game-mode";
 import { getChampionIconByName } from "../services/lol-icons";
 import type { GamePlayer } from "../types/lol";
+import { numPref } from "../services/prefs";
 
 const logger = streamDeck.logger.createScope("LaneIntel");
 
 const GREEN = "#2ECC71";
 const RED = "#E74C3C";
 const GRAY = "#AAAAAA";
-
-/** CS lead/deficit from which the lane stat line is coloured. */
-const CS_GAP = 8;
-/** Item value lead/deficit (gold) from which the lane stat line is coloured. */
-const ITEM_GAP = 300;
 
 /** Format gold value: 1250 → "1.3k", 850 → "850" */
 function fmtG(g: number): string {
@@ -120,7 +116,9 @@ export class LaneIntel extends SingletonAction {
 		const myVal = this.itemValue(me);
 		const foeVal = this.itemValue(enemy);
 		const diff = myVal - foeVal;
-		const itemShort = Math.abs(diff) < 300 ? "even" : `${diff > 0 ? "+" : "-"}${fmtG(Math.abs(diff))}`;
+		const csGap = numPref("laneCsGap");
+		const itemGap = numPref("laneItemGap");
+		const itemShort = Math.abs(diff) < itemGap ? "even" : `${diff > 0 ? "+" : "-"}${fmtG(Math.abs(diff))}`;
 		const total = myVal + foeVal;
 		const barValue = total > 0 ? Math.round((myVal / total) * 100) : 50;
 
@@ -131,8 +129,8 @@ export class LaneIntel extends SingletonAction {
 		const statStr = `${csStr} · Itm ${itemShort}`;
 		// One colour for two stats: any clear deficit turns the line red,
 		// otherwise any clear lead turns it green
-		const statColor = csDiff <= -CS_GAP || diff <= -ITEM_GAP ? RED
-			: csDiff >= CS_GAP || diff >= ITEM_GAP ? GREEN
+		const statColor = csDiff <= -csGap || diff <= -itemGap ? RED
+			: csDiff >= csGap || diff >= itemGap ? GREEN
 			: GRAY;
 
 		// ── Spike / status alert (priority order) ──
@@ -187,7 +185,7 @@ export class LaneIntel extends SingletonAction {
 				const alertShort = enemy.isDead
 					? `💀${Math.ceil(enemy.respawnTimer)}s`
 					: spikeStr.startsWith("⚠") ? "⚠" : "";
-				const diffShort = Math.abs(diff) < 300 ? "" : ` ${diff > 0 ? "+" : "-"}${fmtG(Math.abs(diff))}`;
+				const diffShort = Math.abs(diff) < itemGap ? "" : ` ${diff > 0 ? "+" : "-"}${fmtG(Math.abs(diff))}`;
 				const csShort = csDiff === 0 ? "" : `CS${csSign}${csDiff}`;
 				await a.setTitle(`${myLevel}v${foeLevel}${diffShort}\n${alertShort || csShort}`);
 			}

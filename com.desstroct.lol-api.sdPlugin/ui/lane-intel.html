@@ -17,6 +17,16 @@
         </div>
     </div>
 
+    <div class="ctrl-section__title">Lane alerts</div>
+    <sdpi-item label="CS gap">
+        <sdpi-range setting="laneCsGap" global min="3" max="25" step="1" default="8" showlabels></sdpi-range>
+    </sdpi-item>
+    <sdpi-item label="Item gap (gold)">
+        <sdpi-range setting="laneItemGap" global min="100" max="1500" step="50" default="300" showlabels></sdpi-range>
+    </sdpi-item>
+    <div class="hint">The stat line turns red or green once the gap against your lane opponent reaches these values.</div>
+    <hr class="lol-sep" />
+
     <div class="ctrl-section">
         <div class="ctrl-section__title">Display</div>
         <div class="ctrl-row">

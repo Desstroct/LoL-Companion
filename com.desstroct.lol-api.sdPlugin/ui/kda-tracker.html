@@ -17,6 +17,22 @@
         </div>
     </div>
 
+    <div class="ctrl-section__title">CS/min targets</div>
+    <sdpi-item label="Laner: green">
+        <sdpi-range setting="csGoodLaner" global min="4" max="12" step="0.5" default="8" showlabels></sdpi-range>
+    </sdpi-item>
+    <sdpi-item label="Laner: yellow">
+        <sdpi-range setting="csOkLaner" global min="3" max="10" step="0.5" default="6" showlabels></sdpi-range>
+    </sdpi-item>
+    <sdpi-item label="Jungle: green">
+        <sdpi-range setting="csGoodJungle" global min="4" max="10" step="0.5" default="7" showlabels></sdpi-range>
+    </sdpi-item>
+    <sdpi-item label="Jungle: yellow">
+        <sdpi-range setting="csOkJungle" global min="3" max="9" step="0.5" default="5.5" showlabels></sdpi-range>
+    </sdpi-item>
+    <div class="hint">CS line turns green from the first value, yellow from the second, red below. Supports are never coloured.</div>
+    <hr class="lol-sep" />
+
     <div class="ctrl-section">
         <div class="ctrl-section__title">Display</div>
         <div class="ctrl-row">

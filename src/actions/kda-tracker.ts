@@ -8,6 +8,7 @@ import streamDeck from "@elgato/streamdeck";
 import { gameClient } from "../services/game-client";
 import { gameMode } from "../services/game-mode";
 import { getChampionIconByName } from "../services/lol-icons";
+import { numPref } from "../services/prefs";
 
 const logger = streamDeck.logger.createScope("KdaTracker");
 
@@ -119,7 +120,9 @@ export class KdaTracker extends SingletonAction {
 		// Neutral for supports (no CS benchmark) and before 4 min (numbers too noisy).
 		let csColor = "#AAAAAA";
 		if (csRate !== null && gameTimeMinutes >= 4 && me.position !== "UTILITY") {
-			const [good, ok] = me.position === "JUNGLE" ? [7, 5.5] : [8, 6];
+			const jungle = me.position === "JUNGLE";
+			const good = numPref(jungle ? "csGoodJungle" : "csGoodLaner");
+			const ok = Math.min(numPref(jungle ? "csOkJungle" : "csOkLaner"), good);
 			csColor = csRate >= good ? "#2ECC71" : csRate >= ok ? "#F1C40F" : "#E74C3C";
 		}
 

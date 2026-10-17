@@ -15,6 +15,7 @@ import { lcuApi } from "../services/lcu-api";
 import { dataDragon } from "../services/data-dragon";
 import { getRankedEmblemIcon } from "../services/lol-icons";
 import { tierToAbsoluteLp } from "../services/rank-utils";
+import { numPref } from "../services/prefs";
 
 const logger = streamDeck.logger.createScope("SessionStats");
 
@@ -260,7 +261,7 @@ export class SessionStats extends SingletonAction<SessionStatsSettings> {
 			const queueId = queueKey === "RANKED_SOLO_5x5" ? 420 : 440;
 			const streak = this.calculateStreak(matches, queueId, state.sessionStart);
 			// Tilt guard: 3+ losses in a row — nudge the player to take a break
-			const tilted = streak <= -3;
+			const tilted = streak <= -numPref("tiltStreak");
 			let streakStr = "";
 			if (streak > 0) streakStr = `🔥 ${streak}W`;
 			else if (tilted) streakStr = `💀 ${Math.abs(streak)}L — Break?`;
