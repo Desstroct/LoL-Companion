@@ -206,6 +206,15 @@ function getAssetUrls(ddVersion) {
     // Skill Order → Amplifying Tome (spellbook — leveling your abilities)
     'skill-order': `${DD}/img/item/1052.png`,
 
+    // Lane Intel → Control Ward (watching your lane opponent)
+    'lane-intel': `${DD}/img/item/2055.png`,
+
+    // Comp Check → Locket of the Iron Solari (team-wide utility)
+    'comp-check': `${DD}/img/item/3190.png`,
+
+    // Coach Insights → Rod of Ages (growth over time)
+    'coach-insights': `${DD}/img/item/6657.png`,
+
     // Team Comp → Banner of Command (team coordination symbol)
     'team-comp': `${DD}/img/spell/SummonerBarrier.png`,
 
@@ -319,7 +328,22 @@ async function main() {
 
   // 2. Download and generate action icons
   console.log('── Downloading LoL assets & generating action icons ──');
-  for (const [actionName, url] of Object.entries(assets)) {
+  // Optional CLI filter: `node scripts/generate-icons.mjs lane-intel comp-check`
+  // regenerates only those actions and skips every other section, so adding an
+  // icon does not rewrite the whole set (the catalogue still lists removed actions).
+  const only = process.argv.slice(2);
+  const todo = only.length > 0
+    ? Object.entries(assets).filter(([name]) => only.includes(name))
+    : Object.entries(assets);
+  if (only.length > 0) {
+    const unknown = only.filter((n) => !(n in assets));
+    if (unknown.length > 0) {
+      console.log(`  ✗ Unknown action(s): ${unknown.join(', ')}`);
+      process.exit(1);
+    }
+  }
+
+  for (const [actionName, url] of todo) {
     const outDir = path.join(IMGS, 'actions', actionName);
     console.log(`\n${actionName}:`);
     console.log(`  ↓ ${url}`);
@@ -337,6 +361,11 @@ async function main() {
       console.log(`  ✗ Failed: ${err.message}`);
       console.log(`  → Keeping existing icons for ${actionName}`);
     }
+  }
+
+  if (only.length > 0) {
+    console.log('\nDone (filtered run — keystones, trees and marketplace assets left untouched).');
+    return;
   }
 
   // 3. Keystone rune icons for Auto Rune (individual icons per keystone)
