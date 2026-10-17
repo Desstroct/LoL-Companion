@@ -3,6 +3,7 @@ import { dataDragon } from "./data-dragon";
 import { throttledFetch } from "./lolalytics-throttle";
 import { DiskCache } from "./disk-cache";
 import { UNKNOWN_CHAMPION_PENALTY } from "./player-profile";
+import { rankBanThreats, parseLaneTier, eligibleBlind, type BanThreat, type LanePick } from "./draft-scoring";
 
 const logger = streamDeck.logger.createScope("ChampionStats");
 
@@ -76,6 +77,18 @@ const FLEX_GROUPS: ReadonlyArray<readonly [string, string]> = [
 	["bottom", "middle"],   // Some ADCs flex mid
 	["support", "middle"],  // Some support mages flex mid
 ];
+
+/** One scored pick suggestion. `score` = counter + synergy + personal; the parts are kept apart for the ranking modes. */
+export interface PickResult {
+	alias: string;
+	name: string;
+	score: number;
+	details: string;
+	comfort?: boolean;
+	counter: number;
+	synergy: number;
+	personal: number;
+}
 
 export interface MatchupData {
 	/** Champion alias as used in Lolalytics URLs (lowercase, no spaces) */
@@ -154,7 +167,7 @@ export class ChampionStats {
 		allyChampionKeys?: string[],
 		personalBonuses?: Map<string, { bonus: number; comfort: boolean }>,
 		tier = "emerald_plus",
-	): Promise<{ alias: string; name: string; score: number; details: string; comfort?: boolean; counter: number; synergy: number; personal: number }[]> {
+	): Promise<PickResult[]> {
 		if (enemyAliases.length === 0) return [];
 
 		// Fetch matchup data for each enemy
@@ -188,51 +201,119 @@ export class ChampionStats {
 			: null;
 
 		// Score = counter score + synergy bonus (±5) + personal bonus (±3)
-		const results = [...allMatchups.entries()]
+		return [...allMatchups.entries()]
 			.filter(([_, v]) => v.count >= 1) // Must have data vs at least one enemy
-			.map(([alias, v]) => {
-				const counterScore = v.totalWr / v.count;
-				let synergyBonus = 0;
-
-				if (allyProfile) {
-					synergyBonus = this.computeSynergyBonus(alias, allyProfile);
-				}
-
-				// Personal bonus: mastery + recent personal WR on this champion
-				let personalBonus = 0;
-				let comfort = false;
-				if (personalBonuses && personalBonuses.size > 0) {
-					const key = dataDragon.getChampionByName(v.name)?.key;
-					const personal = key ? personalBonuses.get(key) : undefined;
-					if (personal) {
-						personalBonus = personal.bonus;
-						comfort = personal.comfort;
-					} else {
-						personalBonus = UNKNOWN_CHAMPION_PENALTY;
-					}
-				}
-
-				const finalScore = counterScore + synergyBonus + personalBonus;
-
-				const parts = [`ctr ${counterScore.toFixed(1)}%`];
-				if (allyProfile) parts.push(`syn ${synergyBonus >= 0 ? "+" : ""}${synergyBonus.toFixed(1)}`);
-				if (personalBonuses && personalBonuses.size > 0) parts.push(`you ${personalBonus >= 0 ? "+" : ""}${personalBonus.toFixed(1)}`);
-
-				return {
-					alias,
-					name: v.name,
-					score: +finalScore.toFixed(2),
-					details: parts.length > 1 ? parts.join(" ") : `avg ${counterScore.toFixed(1)}%`,
-					comfort,
-					// The three parts of `score`, kept apart so a view can rank on one of them
-					counter: +counterScore.toFixed(2),
-					synergy: synergyBonus,
-					personal: personalBonus,
-				};
-			})
+			.map(([alias, v]) => this.scoreCandidate(alias, v.name, v.totalWr / v.count, allyProfile, personalBonuses))
 			.sort((a, b) => b.score - a.score);
+	}
 
-		return results;
+	/**
+	 * Score one candidate: counter score + ally synergy bonus (±5) + personal bonus (±3).
+	 * `counterLabel` names the first part in the details ("ctr" against an enemy, "tier" for a blind pick).
+	 */
+	private scoreCandidate(
+		alias: string,
+		name: string,
+		counterScore: number,
+		allyProfile: TeamProfile | null,
+		personalBonuses: Map<string, { bonus: number; comfort: boolean }> | undefined,
+		counterLabel = "ctr",
+	): PickResult {
+		const synergyBonus = allyProfile ? this.computeSynergyBonus(alias, allyProfile) : 0;
+
+		// Personal bonus: mastery + recent personal WR on this champion
+		let personalBonus = 0;
+		let comfort = false;
+		if (personalBonuses && personalBonuses.size > 0) {
+			const key = dataDragon.getChampionByName(name)?.key;
+			const personal = key ? personalBonuses.get(key) : undefined;
+			if (personal) {
+				personalBonus = personal.bonus;
+				comfort = personal.comfort;
+			} else {
+				personalBonus = UNKNOWN_CHAMPION_PENALTY;
+			}
+		}
+
+		const finalScore = counterScore + synergyBonus + personalBonus;
+
+		const parts = [`${counterLabel} ${counterScore.toFixed(1)}%`];
+		if (allyProfile) parts.push(`syn ${synergyBonus >= 0 ? "+" : ""}${synergyBonus.toFixed(1)}`);
+		if (personalBonuses && personalBonuses.size > 0) parts.push(`you ${personalBonus >= 0 ? "+" : ""}${personalBonus.toFixed(1)}`);
+
+		return {
+			alias,
+			name,
+			score: +finalScore.toFixed(2),
+			details: parts.length > 1 ? parts.join(" ") : `avg ${counterScore.toFixed(1)}%`,
+			comfort,
+			// The three parts of `score`, kept apart so a view can rank on one of them
+			counter: +counterScore.toFixed(2),
+			synergy: synergyBonus,
+			personal: personalBonus,
+		};
+	}
+
+	/**
+	 * Opponents worth banning when you play `championAlias` on `lane`, ranked by what the ban gives back
+	 * per game: how often the threat is your opponent x how much worse that matchup is than your average.
+	 * Ranking by lowest win rate alone proposed champions seen in ~0.1% of games (see draft-scoring.ts).
+	 */
+	async getBanThreats(championAlias: string, lane: string, tier = "emerald_plus"): Promise<(MatchupData & BanThreat)[]> {
+		return rankBanThreats(await this.getMatchups(championAlias, lane, tier));
+	}
+
+	/** Lane tier list (win rate, pick rate, games per champion), cached like the matchups. */
+	private tierCache = new DiskCache<LanePick[]>("lane-picks.json", this.CACHE_TTL);
+
+	async getLanePicks(lane: string, tier = "emerald_plus"): Promise<LanePick[]> {
+		const parts = dataDragon.getVersion().split(".");
+		if (parts.length < 2) return [];
+		const currentPatch = `${parts[0]}.${parts[1]}`;
+		const key = `${lane}:${tier}:${currentPatch}`;
+		const cached = await this.tierCache.get(key);
+		if (cached && cached.data.length > 0) return cached.data;
+
+		const resolve = (k: string): { alias: string; name: string } | null => {
+			const champ = dataDragon.getChampionByKey(k);
+			return champ ? { alias: ChampionStats.toLolalytics(champ.id), name: champ.name } : null;
+		};
+
+		// Current patch first, then the last 30 days when the new patch has too little data yet
+		for (const patch of [currentPatch, "30"]) {
+			const url = `${LOLALYTICS_API}/mega/?ep=tier&v=1&patch=${patch}&lane=${lane}&tier=${tier}&queue=ranked&region=all`;
+			try {
+				const response = await throttledFetch(url, { signal: AbortSignal.timeout(10_000) });
+				if (!response.ok) continue;
+				const rows = parseLaneTier((await response.json()) as Parameters<typeof parseLaneTier>[0], lane, resolve);
+				if (eligibleBlind(rows).length >= 10) {
+					await this.tierCache.set(key, rows);
+					return rows;
+				}
+			} catch (e) {
+				logger.warn(`Tier list fetch failed for ${lane} (patch=${patch}): ${e}`);
+			}
+		}
+		return [];
+	}
+
+	/**
+	 * Picks for a lane when no enemy is known yet (you pick early): the lane's champions ranked by win
+	 * rate (at least 5000 games), plus the same synergy and personal parts as a matchup pick. The tier
+	 * list order predicted the next patch (53.9% vs 51.7% for the average champion in every lane).
+	 */
+	async getBlindPicks(
+		lane: string,
+		allyChampionKeys?: string[],
+		personalBonuses?: Map<string, { bonus: number; comfort: boolean }>,
+		tier = "emerald_plus",
+	): Promise<PickResult[]> {
+		const rows = eligibleBlind(await this.getLanePicks(lane, tier))
+			.filter((r) => !r.defaultLane || this.isViableInLane(r.defaultLane, r.alias, lane));
+		const allyProfile = allyChampionKeys?.length ? this.buildTeamProfile(allyChampionKeys) : null;
+		return rows
+			.map((r) => this.scoreCandidate(r.alias, r.name, r.wr, allyProfile, personalBonuses, "tier"))
+			.sort((a, b) => b.score - a.score);
 	}
 
 	/**
@@ -498,6 +579,7 @@ export class ChampionStats {
 	/** Flush cache to disk (call on shutdown). */
 	async flushCache(): Promise<void> {
 		await this.cache.flush();
+		await this.tierCache.flush();
 	}
 }
 

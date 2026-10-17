@@ -409,19 +409,18 @@ export class SmartPick extends SingletonAction<SmartPickSettings> {
 		if (hash === state.lastHash) return;
 
 		try {
-			const counters = await championStats.getCounters(alias, lane);
-			// Keep statistically meaningful threats not already banned/picked
-			const threats = counters
-				.filter((c) => c.games >= 100 && !unavailable.has(c.alias))
+			// Ranked by what the ban gives back per game: how often the threat is your opponent x how much
+			// it hurts. Ranking by lowest win rate alone proposed champions seen in ~0.1% of games.
+			const threats = (await championStats.getBanThreats(alias, lane))
+				.filter((t) => !unavailable.has(t.alias))
 				.slice(0, 3);
 
-			// Personal matchup memory: record vs each threat when on enemy team
+			// Personal matchup memory: "!" when you have lost most of your games against it (3+ games)
 			const enemyRecords = playerProfile.getEnemyRecordMap();
-			const personalRecord = (threatName: string): string => {
+			const struggles = (threatName: string): string => {
 				const key = dataDragon.getChampionByName(threatName)?.key;
 				const rec = key ? enemyRecords.get(key) : undefined;
-				if (!rec || rec.games < 3) return "";
-				return ` ${rec.wins}W${rec.games - rec.wins}L`;
+				return rec && rec.games >= 3 && rec.wins / rec.games <= 0.34 ? "!" : "";
 			};
 
 			state.lastHash = hash;
@@ -448,13 +447,15 @@ export class SmartPick extends SingletonAction<SmartPickSettings> {
 						const t = threats[col];
 						if (!t) return { icon: "", name: "", wr: "" as string | { value: string; color: string } };
 						const icon = await getChampionIcon(t.alias);
-						// t.winRateVs = OUR win rate vs this champion (lower = ban first)
-						const wrColor = t.winRateVs <= 46 ? "#E74C3C" : t.winRateVs <= 48.5 ? "#F1C40F" : "#95A5A6";
+						// Colour by impact (win rate points per game the ban gives back): the top bans of 50
+						// champions had a median of 0.105 and quartiles of 0.082 / 0.137
+						const wrColor = t.impact >= 0.12 ? "#E74C3C" : t.impact >= 0.08 ? "#F1C40F" : "#95A5A6";
 						const shortName = t.name.length > 9 ? t.name.slice(0, 8) + "…" : t.name;
 						return {
 							icon: icon ?? "",
 							name: shortName,
-							wr: { value: `${t.winRateVs.toFixed(1)}%${personalRecord(t.name)}`, color: wrColor } as string | { value: string; color: string },
+							// "47%·2.3%": your win rate against it, and how often it is your opponent
+							wr: { value: `${t.winRateVs.toFixed(0)}%·${t.share.toFixed(1)}%${struggles(t.name)}`, color: wrColor } as string | { value: string; color: string },
 						};
 					}),
 				);
@@ -468,7 +469,7 @@ export class SmartPick extends SingletonAction<SmartPickSettings> {
 				const top = threats[0];
 				const icon = await getChampionIcon(top.alias);
 				if (icon) await a.setImage(icon);
-				await a.setTitle(`BAN ${top.name}\n${top.winRateVs.toFixed(1)}%${personalRecord(top.name)}`);
+				await a.setTitle(`BAN ${top.name}\n${top.winRateVs.toFixed(0)}%·${top.share.toFixed(1)}%${struggles(top.name)}`);
 			}
 		} catch (e) {
 			logger.error(`Ban advice error: ${e}`);
@@ -483,7 +484,6 @@ export class SmartPick extends SingletonAction<SmartPickSettings> {
 		state: SmartPickState,
 	): Promise<void> {
 		const roleLabel = role.toUpperCase();
-		const titleStr = `Smart · ${roleLabel}`;
 
 		// Ally keys for synergy scoring — update as more allies lock in
 		const allyChampionKeys = session.myTeam
@@ -494,6 +494,8 @@ export class SmartPick extends SingletonAction<SmartPickSettings> {
 		const enemyResult = findEnemyLaner(session, role, true);
 
 		let enemyAliases: string[];
+		// No enemy known yet (you pick early): rank the lane's best champions instead of waiting
+		let blind = false;
 
 		if (enemyResult) {
 			enemyAliases = [enemyResult.alias];
@@ -505,27 +507,16 @@ export class SmartPick extends SingletonAction<SmartPickSettings> {
 				.map((act) => dataDragon.getChampionByKey(String(act.championId)))
 				.filter((c): c is NonNullable<typeof c> => c != null);
 
-			if (lockedEnemyChamps.length === 0) {
-				if (a.isDial()) {
-					await a.setFeedback({
-						title: titleStr,
-						champ1_icon: "", champ1_name: "", champ1_wr: "",
-						champ2_icon: "", champ2_name: "Waiting…", champ2_wr: "",
-						champ3_icon: "", champ3_name: "", champ3_wr: "",
-					});
-				} else {
-					await a.setTitle(`Smart\nWaiting...`);
-				}
-				return;
-			}
-
+			blind = lockedEnemyChamps.length === 0;
 			enemyAliases = lockedEnemyChamps.map((c) => ChampionStats.toLolalytics(c.id));
 		}
+
+		const titleStr = blind ? `Blind · ${roleLabel}` : `Smart · ${roleLabel}`;
 
 		// Personal data (mastery + recent WR) — triggers background refresh when stale
 		const personalBonuses = playerProfile.getBonusMap();
 
-		const hash = `smart:${enemyAliases.join(",")}:${allyChampionKeys.sort().join(",")}:p${playerProfile.getVersion()}`;
+		const hash = `${blind ? `blind:${lane}` : "smart"}:${enemyAliases.join(",")}:${allyChampionKeys.sort().join(",")}:p${playerProfile.getVersion()}`;
 		if (hash === state.lastHash) {
 			if (a.isDial()) await this.renderDialPick(a, state);
 			return;
@@ -543,13 +534,13 @@ export class SmartPick extends SingletonAction<SmartPickSettings> {
 		}
 
 		try {
-			// Combined score: counter WR vs enemy(ies) + ally synergy + personal bonus
-			const allPicks = await championStats.getBestOverallPick(
-				enemyAliases,
-				lane,
-				allyChampionKeys.length > 0 ? allyChampionKeys : undefined,
-				personalBonuses.size > 0 ? personalBonuses : undefined,
-			);
+			// Combined score: counter WR vs enemy(ies) (or the lane's tier list win rate when blind)
+			// + ally synergy + personal bonus
+			const allies = allyChampionKeys.length > 0 ? allyChampionKeys : undefined;
+			const personal = personalBonuses.size > 0 ? personalBonuses : undefined;
+			const allPicks = blind
+				? await championStats.getBlindPicks(lane, allies, personal)
+				: await championStats.getBestOverallPick(enemyAliases, lane, allies, personal);
 
 			const unavailable = getUnavailableAliases(session);
 			const picks = allPicks.filter((p) => !unavailable.has(p.alias));
