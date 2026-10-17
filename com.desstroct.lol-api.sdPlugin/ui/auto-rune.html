@@ -34,9 +34,6 @@
     <sdpi-item label="Auto Spells">
         <sdpi-checkbox setting="autoSpells" label="Also set optimal summoner spells" default="true"></sdpi-checkbox>
     </sdpi-item>
-    <sdpi-item label="Matchup">
-        <sdpi-checkbox setting="matchup" label="Adapt runes &amp; spells to enemy laner" default="true"></sdpi-checkbox>
-    </sdpi-item>
 
     <hr class="lol-sep" />
 
@@ -59,8 +56,24 @@
             <span class="ctrl-row__val">Runes applied successfully</span>
         </div>
         <div class="ctrl-row">
-            <span class="ctrl-row__key">Matchup</span>
-            <span class="ctrl-row__val">Adapts when enemy laner locks in</span>
+            <span class="ctrl-row__key">Opponent</span>
+            <span class="ctrl-row__val">Not used: the data source returns the same pages for every matchup</span>
+        </div>
+        <div class="ctrl-row">
+            <span class="ctrl-row__key">Preview</span>
+            <span class="ctrl-row__val">Shown as soon as you declare or hover a pick; applied only when you lock</span>
+        </div>
+        <div class="ctrl-row">
+            <span class="ctrl-row__key">Top / Best / Pop</span>
+            <span class="ctrl-row__val">Top = the most played page is also the best win rate; Best = highest win rate; Pop = most played</span>
+        </div>
+        <div class="ctrl-row">
+            <span class="ctrl-row__key">&#9650; / &asymp;</span>
+            <span class="ctrl-row__val">On the Best page: &#9650; the gain over Pop is real, &asymp; it is within the margin of error</span>
+        </div>
+        <div class="ctrl-row">
+            <span class="ctrl-row__key">Best 53.5%&middot;14% play</span>
+            <span class="ctrl-row__val">Page, its win rate, and the share of games that use it</span>
         </div>
     </div>
 

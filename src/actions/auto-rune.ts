@@ -22,7 +22,6 @@ import { dataDragon } from "../services/data-dragon";
 import { HoldDetector } from "../services/hold";
 import { runeData, RunePageData } from "../services/rune-data";
 import { ChampionStats } from "../services/champion-stats";
-import { findEnemyLaner } from "../services/champ-select-utils";
 import { getRuneIcon, getSpellIconById } from "../services/lol-icons";
 import { getChampionSpells } from "../services/spell-data";
 
@@ -283,7 +282,6 @@ export class AutoRune extends SingletonAction<AutoRuneSettings> {
 			s = {
 				lastChampKey: "", lastRunes: [], selectedIndex: 0, applied: false,
 				spells: [], spellsApplied: false, lastSpellLane: "",
-				lastEnemyKey: "", vsChampName: "", hoveredEnemyName: "",
 				runeFetchFailedUntil: 0,
 			};
 			this.actionStates.set(actionId, s);
@@ -358,9 +356,6 @@ export class AutoRune extends SingletonAction<AutoRuneSettings> {
 				s.spells = [];
 				s.spellsApplied = false;
 				s.lastSpellLane = "";
-				s.lastEnemyKey = "";
-				s.vsChampName = "";
-				s.hoveredEnemyName = "";
 			}
 			if (hadState) {
 				for (const a of this.actions) {
@@ -392,9 +387,14 @@ export class AutoRune extends SingletonAction<AutoRuneSettings> {
 
 		const localCell = session.localPlayerCellId;
 		const me = session.myTeam.find((p) => p.cellId === localCell);
-		if (!me || me.championId <= 0) return;
+		if (!me) return;
 
-		const champKey = String(me.championId);
+		// Before our turn the pick is only declared (championPickIntent): preview its runes then,
+		// and apply nothing until the pick is locked (isLocked below needs a completed action)
+		const previewId = me.championId > 0 ? me.championId : me.championPickIntent;
+		if (!previewId || previewId <= 0) return;
+
+		const champKey = String(previewId);
 		const champ = dataDragon.getChampionByKey(champKey);
 		if (!champ) return;
 
@@ -418,32 +418,14 @@ export class AutoRune extends SingletonAction<AutoRuneSettings> {
 				? "aram"
 				: ChampionStats.toLolalyticsLane(effectivePosition || "top");
 
-			// Detect enemy laner for matchup-specific data
-			const enemyInfo = (s.matchup !== false && !gameMode.isARAM())
-				? findEnemyLaner(session, myPosition)
-				: null;
 
-			// Only trigger matchup fetch once enemy laner has locked their pick
-			const isEnemyLocked = enemyInfo
-				? allActions.some(
-					(act) => act.actorCellId === enemyInfo.player.cellId
-						&& act.type === "pick"
-						&& act.completed
-						&& act.championId > 0,
-				  )
-				: false;
-			const lockedEnemyAlias = isEnemyLocked ? enemyInfo!.alias : "";
-
-			// Always update hover display — no re-fetch, just for the "?" preview
-			state.hoveredEnemyName = enemyInfo?.name ?? "";
 
 			const champChanged = champKey !== state.lastChampKey;
-			const enemyChanged = lockedEnemyAlias !== state.lastEnemyKey;
 			// Retry once the cooldown expires if we still have no rune data
 			const shouldRetry = state.lastRunes.length === 0 && Date.now() >= state.runeFetchFailedUntil && state.lastChampKey !== "";
 
-			if (!champChanged && !enemyChanged && !shouldRetry) {
-				// Same champion, same enemy — check auto-apply for runes AND spells
+			if (!champChanged && !shouldRetry) {
+				// Same champion — check auto-apply for runes AND spells
 				const shouldAutoApply = s.autoApply;
 				if (isLocked && shouldAutoApply && (!state.applied || !state.spellsApplied) && state.lastRunes.length > 0) {
 					await this.applyRunesForAction(a, state, s);
@@ -462,26 +444,10 @@ export class AutoRune extends SingletonAction<AutoRuneSettings> {
 				state.runeFetchFailedUntil = 0;
 			}
 
-			// Track enemy lock changes (hover changes don't trigger re-fetch)
-			if (enemyChanged) {
-				state.lastEnemyKey = lockedEnemyAlias;
-				state.vsChampName = isEnemyLocked ? (enemyInfo?.name ?? "") : "";
-				// Reset applied state so matchup runes get re-applied when enemy locks
-				if (!champChanged && lockedEnemyAlias) {
-					state.applied = false;
-					state.spellsApplied = false;
-					state.selectedIndex = 0;
-				}
-			}
 
-			// Show loading state — include hover name with "?" if enemy isn't locked yet
-			const loadingVsName = state.vsChampName || state.hoveredEnemyName;
-			const vsLabel = loadingVsName
-				? ` vs ${loadingVsName}${state.vsChampName ? "" : "?"}`
-				: "";
 			if (a.isDial()) {
 				await a.setFeedback({
-					title: { value: `${champ.name}${vsLabel}`, color: "#9B59B6" },
+					title: { value: champ.name, color: "#9B59B6" },
 					status_text: "",
 					rune_name: { value: "Searching...", color: "#FFFFFF" },
 					rune_info: "",
@@ -494,21 +460,11 @@ export class AutoRune extends SingletonAction<AutoRuneSettings> {
 			// Cooldown: back off 30s after a failed fetch instead of hammering every 3s
 			if (Date.now() < state.runeFetchFailedUntil) continue;
 
-			// Fetch runes — matchup-specific only when enemy laner is locked
-			const vsAlias = lockedEnemyAlias || undefined;
-
 			try {
-				const runes = await runeData.getRecommendedRunes(champAlias, lane, vsAlias);
-
-				// If matchup data has too few games (<50), fall back to generic
-				if (vsAlias && runes.length > 0 && runes[0].games < 50) {
-					logger.info(`Matchup data for ${champ.name} vs ${state.vsChampName} has only ${runes[0].games} games, using generic`);
-					const genericRunes = await runeData.getRecommendedRunes(champAlias, lane);
-					state.lastRunes = genericRunes;
-					state.vsChampName = ""; // clear matchup label since we're using generic
-				} else {
-					state.lastRunes = runes;
-				}
+				// The runes do not depend on the opponent (the endpoint returns the same pages whatever
+				// the matchup), so nothing here reacts to enemy picks: reacting used to reset your
+				// selected page and re-apply the runes every time an enemy locked in.
+				state.lastRunes = await runeData.getRecommendedRunes(champAlias, lane);
 
 				// Champion-specific spells from static Lolalytics data, with lane-aware fallback.
 				// Re-fetch spells if lane changed (e.g. role swap during champ select).
@@ -529,8 +485,7 @@ export class AutoRune extends SingletonAction<AutoRuneSettings> {
 				}
 
 				if (state.lastRunes.length > 0) {
-					const src = vsAlias && state.vsChampName ? `vs ${state.vsChampName}` : "generic";
-					logger.info(`Runes for ${champ.name} ${lane} (${src}): ${state.lastRunes[0].keystoneName} (${state.lastRunes[0].winRate}%)`);
+					logger.info(`Runes for ${champ.name} ${lane}: ${state.lastRunes[0].keystoneName} (${state.lastRunes[0].winRate}%)`);
 
 					// Auto-apply only when champion is locked
 					if (isLocked && s.autoApply) {
@@ -576,7 +531,9 @@ export class AutoRune extends SingletonAction<AutoRuneSettings> {
 			return;
 		}
 
-		const label = rune.source === "highest_wr" ? "Best WR" : "Popular";
+		// Top = the two pages are the same; Best = highest win rate; Pop = most played
+		const label = rune.identical ? "Top" : rune.source === "highest_wr" ? "Best" : "Pop";
+		const pageName = rune.identical ? "Top page" : rune.source === "highest_wr" ? "Best WR" : "Popular";
 		const fullyApplied = state.applied && state.spellsApplied;
 		const appliedMark = fullyApplied ? " ✅" : state.applied ? " ✓" : "";
 		const gamesStr = rune.games >= 1000 ? `${(rune.games / 1000).toFixed(1)}k` : `${rune.games}`;
@@ -584,10 +541,6 @@ export class AutoRune extends SingletonAction<AutoRuneSettings> {
 			: rune.winRate >= 54 ? "#2ECC71"
 			: rune.winRate >= 50 ? "#F1C40F"
 			: "#E74C3C";
-		// Locked enemy = matchup runes active; hovering enemy = preview with "?"
-		const isMatchupActive = !!state.vsChampName;
-		const displayVsName = state.vsChampName || state.hoveredEnemyName;
-		const hoverSuffix = !isMatchupActive && displayVsName ? "?" : "";
 
 		// Get the keystone icon for the detected rune
 		const keystoneId = rune.selectedPerkIds[0];
@@ -600,24 +553,27 @@ export class AutoRune extends SingletonAction<AutoRuneSettings> {
 		]);
 
 		const shortChamp = champName.length > 10 ? champName.slice(0, 9) + "…" : champName;
-		const shortVs = displayVsName
-			? (displayVsName.length > 8
-				? ` v ${displayVsName.slice(0, 7)}…${hoverSuffix}`
-				: ` v ${displayVsName}${hoverSuffix}`)
-			: "";
+
 		if (a.isDial()) {
 			// Dial title + rune name turn green when applied for clear visual feedback
 			const titleColor = state.applied ? GREEN : "#9B59B6";
 			const nameColor = state.applied ? GREEN : "#FFFFFF";
-			const statusLabel = fullyApplied ? "✓" : state.applied ? "✓" : "";
-			const statusColor = fullyApplied ? GREEN : state.applied ? "#F1C40F" : "#555555";
+			// ✓ once applied; before that, on the Best WR page: ▲ the gain over the popular page is real,
+			// ≈ it is within the margin of error (no reason to prefer it)
+			let statusLabel = state.applied ? "✓" : "";
+			let statusColor = fullyApplied ? GREEN : state.applied ? "#F1C40F" : "#555555";
+			if (!state.applied && rune.edge) {
+				statusLabel = rune.edge === "real" ? "▲" : "≈";
+				statusColor = rune.edge === "real" ? GREEN : "#888888";
+			}
 
 			await a.setFeedback({
 				keystone_icon: keystoneImg ?? "",
-				title: { value: `${shortChamp}${shortVs} · ${label}`, color: titleColor },
+				title: { value: shortChamp, color: titleColor },
 				status_text: { value: statusLabel, color: statusColor },
 				rune_name: { value: rune.keystoneName, color: nameColor },
-				rune_info: `${rune.winRate}% WR · ${gamesStr} games · ${mode}${isMatchupActive ? " (matchup)" : ""}`,
+				// "Best 53.5%·14% play": which page, its win rate, and how many play it
+				rune_info: `${label} ${rune.winRate}%·${rune.pickRate !== undefined ? `${Math.round(rune.pickRate)}% play` : `${gamesStr}g`}`,
 				wr_bar: { value: rune.winRate, bar_fill_c: barColor },
 				spell1_icon: spell1Icon ?? "",
 				spell2_icon: spell2Icon ?? "",
@@ -630,11 +586,8 @@ export class AutoRune extends SingletonAction<AutoRuneSettings> {
 			} else if (keystoneImg) {
 				await a.setImage(keystoneImg);
 			}
-			await a.setTitle(
-				state.applied
-					? `${champName}${appliedMark}${displayVsName ? `\nvs ${displayVsName}` : ""}`
-					: `${champName}${displayVsName ? `\nvs ${displayVsName}${hoverSuffix}` : `\n${mode}`}`,
-			);
+			// Which page is shown matters now that a hold switches it
+			await a.setTitle(`${champName}${appliedMark}\n${pageName}\n${mode}`);
 		}
 	}
 
@@ -767,12 +720,6 @@ interface AutoRuneState {
 	spellsApplied: boolean;
 	/** Lane used to fetch current spell data — reset spells when lane changes */
 	lastSpellLane: string;
-	/** Lolalytics alias of the last *locked* enemy laner (drives matchup fetch) */
-	lastEnemyKey: string;
-	/** Display name of the locked enemy laner (used in matchup rune label) */
-	vsChampName: string;
-	/** Display name of the currently hovered enemy laner (no re-fetch, "?" indicator) */
-	hoveredEnemyName: string;
 	/** Don't retry rune fetch before this timestamp (ms) — backoff after failure */
 	runeFetchFailedUntil: number;
 }
@@ -783,6 +730,4 @@ type AutoRuneSettings = {
 	autoApply?: boolean;
 	/** When true, summoner spells are also applied automatically (defaults to true) */
 	autoSpells?: boolean;
-	/** When true (default), fetches matchup-specific runes based on enemy laner */
-	matchup?: boolean;
 };

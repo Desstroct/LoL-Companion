@@ -65,6 +65,14 @@ export interface RunePageData {
 	source: "highest_wr" | "most_common";
 	/** Human-readable keystone name */
 	keystoneName: string;
+	/** Share of the champion's games played with this exact page (%) */
+	pickRate?: number;
+	/** Win rate gain over the most common page, in points (highest_wr page only) */
+	gain?: number;
+	/** "real" when the gain exceeds 2 standard errors, "noise" when it does not */
+	edge?: "real" | "noise";
+	/** The most common and the highest-WR page are the same page */
+	identical?: boolean;
 }
 
 /**
@@ -88,17 +96,17 @@ export class RuneData {
 
 	/**
 	 * Get recommended rune pages for a champion + lane.
-	 * Returns up to 2 pages: most common and highest win rate.
-	 * @param vsChampionAlias  Kept for cache key separation but the JSON API returns generic runes only.
+	 * Returns up to 2 pages: most common and highest win rate, or a single page when
+	 * they are the same. The Lolalytics rune endpoint ignores the opponent (verified with
+	 * vs and a second champion: identical response), so there is no matchup parameter.
 	 */
-	async getRecommendedRunes(championAlias: string, lane: string, vsChampionAlias?: string, tier = "emerald_plus"): Promise<RunePageData[]> {
+	async getRecommendedRunes(championAlias: string, lane: string, tier = "emerald_plus"): Promise<RunePageData[]> {
 		const patch = this.getCurrentPatch();
-		const key = vsChampionAlias
-			? `${championAlias}:${lane}:vs:${vsChampionAlias}:${tier}:${patch}`
-			: `${championAlias}:${lane}:${tier}:${patch}`;
+		const key = `${championAlias}:${lane}:${tier}:${patch}`;
 		const cached = await this.cache.get(key);
 
-		if (cached) {
+		// Pages cached before pick rates existed are refetched rather than shown without them
+		if (cached && cached.data.every((p) => p.pickRate !== undefined)) {
 			return cached.data;
 		}
 
@@ -153,7 +161,7 @@ export class RuneData {
 					continue;
 				}
 
-				const data = this.parseApiRunes(json.summary.runes);
+				const data = this.parseApiRunes(json.summary.runes, json.header?.n ?? 0);
 
 				if (data.length > 0) {
 					if (patch !== currentPatch) {
@@ -181,19 +189,38 @@ export class RuneData {
 	/**
 	 * Parse rune pages from the `rune` API response.
 	 */
-	private parseApiRunes(runes: { pick?: RuneApiEntry; win?: RuneApiEntry }): RunePageData[] {
+	private parseApiRunes(runes: { pick?: RuneApiEntry; win?: RuneApiEntry }, totalGames: number): RunePageData[] {
+		const common = runes.pick ? this.convertApiEntry(runes.pick, "most_common") : null;
+		const best = runes.win ? this.convertApiEntry(runes.win, "highest_wr") : null;
+
+		const withRate = (p: RunePageData): RunePageData =>
+			totalGames > 0 ? { ...p, pickRate: +((p.games / totalGames) * 100).toFixed(1) } : { ...p, pickRate: 0 };
+
+		// For many champions the two are the same page: show it once instead of a toggle that does nothing.
+		// Same perks is the obvious case. The less obvious one is the same SAMPLE (same games, same win
+		// rate): both then describe the whole population, and the "best" set is only each row's top option
+		// taken on its own, a collage whose win rate was never measured as a unit (the number it carries
+		// is the common page's). Per-row gaps there are ~0.1 point, i.e. noise.
+		const samePerks = !!common && !!best && common.selectedPerkIds.join() === best.selectedPerkIds.join();
+		const sameSample = !!common && !!best && common.games === best.games && common.winRate === best.winRate;
+		if (common && best && (samePerks || sameSample)) {
+			return [{ ...withRate(common), identical: true }];
+		}
+
 		const results: RunePageData[] = [];
-
-		if (runes.pick) {
-			const page = this.convertApiEntry(runes.pick, "most_common");
-			if (page) results.push(page);
+		if (common) results.push(withRate(common));
+		if (best) {
+			let page = withRate(best);
+			if (common) {
+				// Is the better win rate real? Compare the gain to the noise of the two samples
+				const gain = best.winRate - common.winRate;
+				const p1 = best.winRate / 100;
+				const p2 = common.winRate / 100;
+				const se = Math.sqrt((p1 * (1 - p1)) / Math.max(best.games, 1) + (p2 * (1 - p2)) / Math.max(common.games, 1)) * 100;
+				page = { ...page, gain: +gain.toFixed(2), edge: gain >= 2 * se ? "real" : "noise" };
+			}
+			results.push(page);
 		}
-
-		if (runes.win) {
-			const page = this.convertApiEntry(runes.win, "highest_wr");
-			if (page) results.push(page);
-		}
-
 		return results;
 	}
 
@@ -266,6 +293,7 @@ interface RuneApiEntry {
 }
 
 interface RuneApiResponse {
+	header?: { n?: number };
 	summary?: {
 		runes?: {
 			pick?: RuneApiEntry;
