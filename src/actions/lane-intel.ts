@@ -16,6 +16,11 @@ const GREEN = "#2ECC71";
 const RED = "#E74C3C";
 const GRAY = "#AAAAAA";
 
+/** CS lead/deficit from which the lane stat line is coloured. */
+const CS_GAP = 8;
+/** Item value lead/deficit (gold) from which the lane stat line is coloured. */
+const ITEM_GAP = 300;
+
 /** Format gold value: 1250 → "1.3k", 850 → "850" */
 function fmtG(g: number): string {
 	return g >= 1000 ? `${(g / 1000).toFixed(1)}k` : `${Math.round(g)}`;
@@ -115,12 +120,20 @@ export class LaneIntel extends SingletonAction {
 		const myVal = this.itemValue(me);
 		const foeVal = this.itemValue(enemy);
 		const diff = myVal - foeVal;
-		const itemsStr = Math.abs(diff) < 300
-			? "Items even"
-			: `Items ${diff > 0 ? "+" : "-"}${fmtG(Math.abs(diff))}g`;
-		const itemsColor = diff >= 300 ? GREEN : diff <= -300 ? RED : GRAY;
+		const itemShort = Math.abs(diff) < 300 ? "even" : `${diff > 0 ? "+" : "-"}${fmtG(Math.abs(diff))}`;
 		const total = myVal + foeVal;
 		const barValue = total > 0 ? Math.round((myVal / total) * 100) : 50;
+
+		// ── CS differential (public scoreboard data) ──
+		const csDiff = me.scores.creepScore - enemy.scores.creepScore;
+		const csSign = csDiff > 0 ? "+" : "";
+		const csStr = csDiff === 0 ? "CS even" : `CS ${csSign}${csDiff}`;
+		const statStr = `${csStr} · Itm ${itemShort}`;
+		// One colour for two stats: any clear deficit turns the line red,
+		// otherwise any clear lead turns it green
+		const statColor = csDiff <= -CS_GAP || diff <= -ITEM_GAP ? RED
+			: csDiff >= CS_GAP || diff >= ITEM_GAP ? GREEN
+			: GRAY;
 
 		// ── Spike / status alert (priority order) ──
 		let spikeStr: string;
@@ -150,7 +163,7 @@ export class LaneIntel extends SingletonAction {
 		}
 
 		// ── Render (dedup) ──
-		const displayKey = `${enemy.championName}|${levelStr}|${itemsStr}|${spikeStr}`;
+		const displayKey = `${enemy.championName}|${levelStr}|${statStr}|${spikeStr}`;
 		const icon = enemy.championName ? await getChampionIconByName(enemy.championName) : null;
 
 		for (const a of this.actions) {
@@ -162,7 +175,7 @@ export class LaneIntel extends SingletonAction {
 					champ_icon: icon ?? "",
 					title: `VS ${enemy.championName.toUpperCase().slice(0, 12)}`,
 					level_text: { value: levelStr, color: levelColor },
-					items_text: { value: itemsStr, color: itemsColor },
+					items_text: { value: statStr, color: statColor },
 					value_bar: {
 						value: barValue,
 						bar_fill_c: diff >= 0 ? GREEN : "#F1C40F",
@@ -175,7 +188,8 @@ export class LaneIntel extends SingletonAction {
 					? `💀${Math.ceil(enemy.respawnTimer)}s`
 					: spikeStr.startsWith("⚠") ? "⚠" : "";
 				const diffShort = Math.abs(diff) < 300 ? "" : ` ${diff > 0 ? "+" : "-"}${fmtG(Math.abs(diff))}`;
-				await a.setTitle(`${myLevel}v${foeLevel}${diffShort}\n${alertShort}`);
+				const csShort = csDiff === 0 ? "" : `CS${csSign}${csDiff}`;
+				await a.setTitle(`${myLevel}v${foeLevel}${diffShort}\n${alertShort || csShort}`);
 			}
 		}
 	}
