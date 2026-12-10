@@ -203,7 +203,7 @@ export class GameStatus extends SingletonAction<GameStatusSettings> {
 				const min = Math.floor(gameTimeSec / 60);
 				const sec = Math.floor(gameTimeSec % 60);
 				const timeStr = `${min}:${String(sec).padStart(2, "0")}`;
-				label = gameMode.isTFT() ? `TFT\n${timeStr}` : `In Game\n${timeStr}`;
+				label = `In Game\n${timeStr}`;
 			}
 
 			if (phase !== "InProgress") {
