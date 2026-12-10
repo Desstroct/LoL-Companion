@@ -26,20 +26,16 @@ const BASELINE_PATH = join(
 );
 
 /** Queue types the user can cycle through */
-const QUEUE_KEYS = ["RANKED_SOLO_5x5", "RANKED_FLEX_SR", "RANKED_TFT", "RANKED_TFT_DOUBLE_UP"] as const;
+const QUEUE_KEYS = ["RANKED_SOLO_5x5", "RANKED_FLEX_SR"] as const;
 const QUEUE_LABELS: Record<string, string> = {
 	RANKED_SOLO_5x5: "Solo/Duo",
 	RANKED_FLEX_SR: "Flex",
-	RANKED_TFT: "TFT",
-	RANKED_TFT_DOUBLE_UP: "TFT Duo",
 };
 
 /** Maps PI setting value → QUEUE_KEYS index */
 const QUEUE_SETTING_INDEX: Record<string, number> = {
 	solo: 0,
 	flex: 1,
-	tft: 2,
-	tft_duo: 3,
 };
 
 const TIER_SHORT: Record<string, string> = {

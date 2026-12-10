@@ -100,8 +100,6 @@ export class LaneIntel extends SingletonAction {
 	}
 
 	private async updateAll(): Promise<void> {
-		if (gameMode.isTFT()) return this.showSimple("N/A in TFT");
-
 		const allData = await gameClient.getAllData();
 		if (!allData) return this.showSimple("No game");
 

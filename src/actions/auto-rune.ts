@@ -322,18 +322,6 @@ export class AutoRune extends SingletonAction<AutoRuneSettings> {
 			return;
 		}
 
-		// TFT doesn't use rune pages
-		if (gameMode.isTFT()) {
-			for (const a of this.actions) {
-				if (a.isDial()) {
-					await a.setFeedback({ keystone_icon: "", title: "Auto Rune", rune_name: "N/A in TFT", rune_info: "", wr_bar: { value: 0 } });
-				} else {
-					await a.setImage(""); await a.setTitle("Runes\nN/A TFT");
-				}
-			}
-			return;
-		}
-
 		// Arena (2v2v2v2) — runes exist but Lolalytics has no Arena-specific data
 		if (gameMode.isArena()) {
 			for (const a of this.actions) {

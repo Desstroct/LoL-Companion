@@ -8,7 +8,6 @@ import streamDeck from "@elgato/streamdeck";
 import { lcuConnector } from "../services/lcu-connector";
 import { lcuApi } from "../services/lcu-api";
 import { gameClient } from "../services/game-client";
-import { gameMode } from "../services/game-mode";
 import { dataDragon } from "../services/data-dragon";
 import { championStats, type TeamProfile } from "../services/champion-stats";
 
@@ -85,8 +84,6 @@ export class CompCheck extends SingletonAction {
 	}
 
 	private async updateAll(): Promise<void> {
-		if (gameMode.isTFT()) return this.showSimple("N/A TFT");
-
 		// ── In game: Live Client comps (full info, itemization advice) ──
 		const allData = await gameClient.getAllData();
 		if (allData && allData.allPlayers.length > 0) {

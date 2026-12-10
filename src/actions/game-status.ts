@@ -29,19 +29,6 @@ const PHASE_DISPLAY: Record<string, { label: string }> = {
 	Reconnect: { label: "Status\nReconnect" },
 };
 
-/** TFT-specific labels (override LoL ones) */
-const TFT_PHASE_DISPLAY: Record<string, { label: string }> = {
-	Lobby: { label: "TFT\nLobby" },
-	Matchmaking: { label: "TFT\nQueue..." },
-	ReadyCheck: { label: "TFT\nFOUND" },
-	ChampSelect: { label: "TFT\nLoading" },
-	GameStart: { label: "TFT\nLoading" },
-	InProgress: { label: "TFT\nIn Game" },
-	WaitingForStats: { label: "TFT\nStats..." },
-	EndOfGame: { label: "TFT\nEnd" },
-	Reconnect: { label: "TFT\nReconnect" },
-};
-
 /** Map LCU region codes to OP.GG region slugs */
 const REGION_TO_OPGG: Record<string, string> = {
 	EUW: "euw",
@@ -195,9 +182,8 @@ export class GameStatus extends SingletonAction<GameStatusSettings> {
 		this.lastRankRender = "";
 
 		// If LCU says InProgress, double check with Game Client
-		// Skip for TFT — the Live Client Data API doesn't serve TFT data
 		let gameTimeSec = 0;
-		if (phase === "InProgress" && !gameMode.isTFT()) {
+		if (phase === "InProgress") {
 			const inGame = await gameClient.isInGame();
 			if (!inGame) {
 				// still loading
@@ -209,9 +195,7 @@ export class GameStatus extends SingletonAction<GameStatusSettings> {
 		if (phase !== this.currentPhase || (phase === "InProgress" && gameTimeSec > 0)) {
 			this.currentPhase = phase;
 
-			// Use TFT labels when the game mode is TFT
-			const displayMap = gameMode.isTFT() ? TFT_PHASE_DISPLAY : PHASE_DISPLAY;
-			const display = displayMap[phase] ?? PHASE_DISPLAY[phase] ?? PHASE_DISPLAY.None;
+			const display = PHASE_DISPLAY[phase] ?? PHASE_DISPLAY.None;
 
 			// Show game time when in-game
 			let label = display.label;

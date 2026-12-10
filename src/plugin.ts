@@ -117,7 +117,7 @@ async function init() {
 	// Start polling for the League Client
 	lcuConnector.startPolling(3000);
 
-	// Start centralised game-mode detection (LoL vs TFT vs ARAM etc.)
+	// Start centralised game-mode detection (Summoner's Rift vs ARAM etc.)
 	gameMode.start();
 
 

@@ -52,7 +52,7 @@ A comprehensive League of Legends companion plugin for Elgato Stream Deck and St
 | **Blind Pick** | ⚠️ Partial (no assigned positions) |
 | **ARAM** | ⚠️ In-game stats only |
 | **Arena** | ⚠️ In-game stats only (no Lolalytics data) |
-| **TFT** | ⚠️ LP Tracker only |
+| **TFT** | ❌ Not supported |
 
 ## Installation
 

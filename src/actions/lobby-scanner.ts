@@ -14,7 +14,6 @@ import streamDeck from "@elgato/streamdeck";
 import { lcuConnector } from "../services/lcu-connector";
 import { lcuApi } from "../services/lcu-api";
 import { summarizeForm, formatForm, formColor } from "../services/match-form";
-import { gameMode } from "../services/game-mode";
 import { dataDragon } from "../services/data-dragon";
 import { getChampionIconByKey } from "../services/lol-icons";
 
@@ -155,18 +154,6 @@ export class LobbyScannerAction extends SingletonAction<LobbyScannerSettings> {
 					await a.setFeedback({ champ_icon: "", title: "Lobby Scan", champion: "Offline", rank: "", wr_text: "", wr_bar: { value: 0 } });
 				} else {
 					await a.setImage(""); await a.setTitle("Lobby\nOffline");
-				}
-			}
-			return;
-		}
-
-		// TFT has no traditional champion select lobby
-		if (gameMode.isTFT()) {
-			for (const a of this.actions) {
-				if (a.isDial()) {
-					await a.setFeedback({ champ_icon: "", title: "Lobby Scan", champion: "N/A in TFT", rank: "", wr_text: "", wr_bar: { value: 0 } });
-				} else {
-					await a.setImage(""); await a.setTitle("Lobby\nN/A TFT");
 				}
 			}
 			return;

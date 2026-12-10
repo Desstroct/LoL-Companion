@@ -19,7 +19,7 @@ export interface FormSummary {
 	championGames: number;
 }
 
-/** Summoner's Rift queues; ARAM/Arena/TFT results say little about a draft game. */
+/** Summoner's Rift queues; ARAM/Arena results say little about a draft game. */
 const SR_QUEUES = new Set([400, 420, 430, 440, 490]);
 
 /** Below this many Summoner's Rift games, a record is noise rather than form. */

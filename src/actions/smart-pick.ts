@@ -293,17 +293,6 @@ export class SmartPick extends SingletonAction<SmartPickSettings> {
 			return;
 		}
 
-		if (gameMode.isTFT()) {
-			for (const a of this.actions) {
-				if (a.isDial()) {
-					await a.setFeedback({ ...emptySlots, title: "Smart Pick", champ2_name: "N/A in TFT" });
-				} else {
-					await a.setImage(""); await a.setTitle("Pick\nN/A TFT");
-				}
-			}
-			return;
-		}
-
 		if (gameMode.isARAM()) {
 			for (const a of this.actions) {
 				if (a.isDial()) {

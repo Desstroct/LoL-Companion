@@ -9,10 +9,7 @@ const logger = streamDeck.logger.createScope("GameMode");
  * Known game modes returned by the LCU `/lol-gameflow/v1/session` endpoint.
  * `gameData.queue.gameMode` field values:
  */
-export type GameMode = "CLASSIC" | "ARAM" | "TFT" | "CHERRY" | "UNKNOWN" | "NONE";
-
-/** TFT queue IDs for reference */
-export const TFT_QUEUE_IDS = new Set([1090, 1100, 1130, 1160, 1170]);
+export type GameMode = "CLASSIC" | "ARAM" | "CHERRY" | "UNKNOWN" | "NONE";
 
 /**
  * Minimal shape of the gameflow session we care about.
@@ -34,8 +31,7 @@ interface GameflowSession {
  * Centralised game-mode detection.
  *
  * Actions import `gameMode` (singleton) and call:
- *   - `gameMode.get()`        → current GameMode ("CLASSIC" | "TFT" | …)
- *   - `gameMode.isTFT()`      → shortcut boolean
+ *   - `gameMode.get()`        → current GameMode ("CLASSIC" | "ARAM" | …)
  *   - `gameMode.isLoL()`      → CLASSIC or ARAM (Summoner's Rift / ARAM)
  *   - `gameMode.getPhase()`   → cached GameflowPhase
  *
@@ -69,10 +65,6 @@ class GameModeService {
 
 	get(): GameMode {
 		return this.currentMode;
-	}
-
-	isTFT(): boolean {
-		return this.currentMode === "TFT";
 	}
 
 	/** True when game mode is Summoner's Rift (CLASSIC) or Howling Abyss (ARAM). */
@@ -136,9 +128,6 @@ class GameModeService {
 				break;
 			case "ARAM":
 				mode = "ARAM";
-				break;
-			case "TFT":
-				mode = "TFT";
 				break;
 			case "CHERRY":
 				mode = "CHERRY";
