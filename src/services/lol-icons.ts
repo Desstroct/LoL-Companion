@@ -159,10 +159,10 @@ export async function getSpellIcon(spellKey: string): Promise<string | null> {
 }
 
 const SPELL_NUMERIC_ID_TO_KEY: Record<number, string> = {
-	1: "SummonerCleanse",
+	1: "SummonerBoost",
 	3: "SummonerExhaust",
 	4: "SummonerFlash",
-	6: "SummonerGhost",
+	6: "SummonerHaste",
 	7: "SummonerHeal",
 	11: "SummonerSmite",
 	12: "SummonerTeleport",

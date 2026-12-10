@@ -33,7 +33,7 @@
 		{
 			"key": "champion",
 			"type": "text",
-			"rect": [82, 17, 118, 19],
+			"rect": [82, 18, 118, 17],
 			"font": { "size": 14, "weight": 700 },
 			"alignment": "left"
 		},
