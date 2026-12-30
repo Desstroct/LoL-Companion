@@ -16,6 +16,7 @@ import { gameMode } from "../services/game-mode";
 import { itemBuilds, ItemBuilds } from "../services/item-builds";
 import type { ItemBuild } from "../services/item-builds";
 import { dataDragon } from "../services/data-dragon";
+import { formatGold } from "../services/gold";
 import { getItemIcon, prefetchItemIcons } from "../services/lol-icons";
 import { HoldDetector } from "../services/hold";
 import { flagPref, getPref } from "../services/prefs";
@@ -483,7 +484,7 @@ export class BestItem extends SingletonAction {
 							item_name: truncate(firstName, 18),
 							cost_text: startItems.length > 1 ? `+ ${truncate(secondName, 14)}` : "",
 							gold_bar: { value: 0, bar_fill_c: "#888888" },
-							status_text: `~${formatGold(totalCost)}g`,
+							status_text: `~${formatGold(totalCost)}`,
 						});
 					} else {
 						const icons = await Promise.all(startItems.slice(0, 3).map((id) => getItemIcon(id)));
@@ -522,7 +523,7 @@ export class BestItem extends SingletonAction {
 							item_icon: "",
 							title: "BUILD",
 							item_name: "Complete!",
-							cost_text: `${formatGold(playerGold)}g`,
+							cost_text: `${formatGold(playerGold)}`,
 							gold_bar: { value: 100, bar_fill_c: "#2ECC71" },
 							status_text: "Full build ✓",
 						});
@@ -581,20 +582,20 @@ export class BestItem extends SingletonAction {
 				const comp = progress.component;
 				if (comp) {
 					const compName = dataDragon.getItemName(comp.id);
-					statusText = `Now: ${truncate(compName, 11)} ${formatGold(comp.cost)}g`;
+					statusText = `Now: ${truncate(compName, 8)} ${formatGold(comp.cost)}`;
 					barColor = "#3498DB";
 					componentStr = `Now: ${truncate(compName, 14)}`;
 				} else {
 					const needed = itemCost - playerGold;
-					statusText = `Need ${formatGold(needed)}g`;
+					statusText = `Need ${formatGold(needed)}`;
 					barColor = "#F1C40F";
 				}
 			} else {
-				statusText = componentStr || `${formatGold(itemCost)}g`;
+				statusText = componentStr || `${formatGold(itemCost)}`;
 				barColor = "#888888";
 			}
 
-			const costText = `${formatGold(itemCost)}g | ${formatGold(playerGold)}g`;
+			const costText = `${formatGold(itemCost)} | ${formatGold(playerGold)}`;
 
 			if (a.isDial()) {
 				await a.setFeedback({
@@ -804,7 +805,7 @@ function composeStartingItemsKey(
 		<rect x="3" y="3" width="${S - 6}" height="${S - 6}" rx="${cr - 2}" fill="none" stroke="${BLUE}" stroke-width="3"/>
 		<text x="${S / 2}" y="16" font-size="10" fill="${BLUE}" text-anchor="middle" font-family="sans-serif" font-weight="600">STARTING</text>
 		${itemsSvg}
-		<text x="${S / 2}" y="136" font-size="10" fill="${GOLD_C}" text-anchor="middle" font-family="sans-serif">~${formatGold(totalCost)}g</text>
+		<text x="${S / 2}" y="136" font-size="10" fill="${GOLD_C}" text-anchor="middle" font-family="sans-serif">~${formatGold(totalCost)}</text>
 	</svg>`;
 
 	return `data:image/svg+xml;base64,${Buffer.from(svg).toString('base64')}`;
@@ -856,11 +857,11 @@ function composeItemKey(
 			statusText = componentStr;
 			statusColor = '#3498DB';
 		} else {
-			statusText = `Need ${formatGold(itemCost - playerGold)}g`;
+			statusText = `Need ${formatGold(itemCost - playerGold)}`;
 			statusColor = GOLD_C;
 		}
 	} else {
-		statusText = componentStr || `${formatGold(itemCost)}g`;
+		statusText = componentStr || `${formatGold(itemCost)}`;
 		statusColor = '#AAAAAA';
 	}
 
@@ -946,11 +947,6 @@ function composeBuildCompleteKey(buildLength: number): string {
 	return `data:image/svg+xml;base64,${Buffer.from(svg).toString('base64')}`;
 }
 
-
-function formatGold(gold: number): string {
-	if (gold >= 1000) return `${(gold / 1000).toFixed(1)}k`;
-	return String(gold);
-}
 
 function truncate(str: string, maxLen: number): string {
 	if (str.length <= maxLen) return str;

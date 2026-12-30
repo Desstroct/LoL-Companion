@@ -346,7 +346,7 @@ export class LobbyScannerAction extends SingletonAction<LobbyScannerSettings> {
 				if (!rankStr && solo?.previousSeasonHighestTier) {
 					const prevTier = solo.previousSeasonHighestTier.charAt(0) + solo.previousSeasonHighestTier.slice(1).toLowerCase();
 					const prevDiv = solo.previousSeasonHighestDivision ?? "";
-					rankStr = `S14 ${prevTier} ${prevDiv}`;
+					rankStr = `Prev ${prevTier} ${prevDiv}`;
 					isPrevSeason = true;
 				}
 				// Fallback: check Flex queue

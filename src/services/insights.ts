@@ -6,6 +6,8 @@
  * between two groups of at least 15 games that chance explains less than 5% of the time, all the
  * comparisons made together. Otherwise it says that nothing is clear.
  */
+import type { GameflowPhase } from "../types/lol";
+
 
 export interface PlayedGame {
 	id: number;
@@ -153,6 +155,9 @@ export function lossesInARow(played: PlayedGame[], now: number): number {
 	}
 	return losses;
 }
+
+/** Moments when "take a break" cannot be read as "leave this draft". */
+export const FREE_PHASES: ReadonlySet<GameflowPhase> = new Set<GameflowPhase>(["None", "Lobby", "Matchmaking", "WaitingForStats", "PreEndOfGame", "EndOfGame"]);
 
 /** A fact and what to do with it. Says nothing about the chances of the next game: they are not measured. */
 export const brake = (losses: number): CoachInsight => ({

@@ -48,7 +48,7 @@ export function rankPicks(picks: PickResult[], mode: PickMode): RankedPick[] {
 	switch (shownMode(picks, mode)) {
 		case "counter":
 			// Show the matchup win rate itself so the displayed number matches the order
-			return picks.filter((p) => !p.noMatchup).map((p) => ({ ...p, score: p.counter })).sort((a, b) => b.score - a.score);
+			return picks.filter((p) => !p.noMatchup).map((p) => ({ ...p, score: p.counter, synergy: 0 })).sort((a, b) => b.score - a.score);
 		case "yours": {
 			const byScore = [...picks].sort((a, b) => b.score - a.score);
 			const mine = byScore.filter((p) => p.comfort);

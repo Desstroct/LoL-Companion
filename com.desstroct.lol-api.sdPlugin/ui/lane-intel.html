@@ -19,12 +19,12 @@
 
     <div class="ctrl-section__title">Lane alerts</div>
     <sdpi-item label="CS gap">
-        <sdpi-range setting="laneCsGap" global min="3" max="25" step="1" default="8" showlabels></sdpi-range>
+        <sdpi-range setting="laneCsGap" global min="3" max="25" step="1" default="15" showlabels></sdpi-range>
     </sdpi-item>
     <sdpi-item label="Item gap (gold)">
         <sdpi-range setting="laneItemGap" global min="100" max="1500" step="50" default="300" showlabels></sdpi-range>
     </sdpi-item>
-    <div class="hint">The stat line turns red or green once the gap against your lane opponent reaches these values.</div>
+    <div class="hint">The stat line turns red or green once the gap against your lane opponent reaches these values. The live game counts minions in steps of 10.</div>
     <hr class="lol-sep" />
 
     <div class="ctrl-section">
@@ -47,7 +47,7 @@
         </div>
         <div class="ctrl-row">
             <span class="ctrl-row__key">💀 Dead</span>
-            <span class="ctrl-row__val">Enemy respawn timer — window to push or roam</span>
+            <span class="ctrl-row__val">Enemy respawn timer</span>
         </div>
     </div>
 

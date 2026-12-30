@@ -26,7 +26,7 @@ test("values from the inspectors are coerced, clamped and defaulted, never trust
   assert.equal(p.numPref("tiltStreak"), 4);
   assert.equal(p.numPref("csGoodLaner"), 9.5, "a numeric string is coerced");
   assert.equal(p.numPref("shopPromptGold"), 1500, "above the bound: clamped");
-  assert.equal(p.numPref("laneCsGap"), 8, "text: default");
+  assert.equal(p.numPref("laneCsGap"), 15, "text: default");
   assert.equal(p.numPref("csOkLaner"), 6, "null: default");
   assert.equal(p.numPref("laneItemGap"), 300, "empty: default");
   assert.equal(p.flagPref("adaptiveItems"), false, "an explicit false is respected");

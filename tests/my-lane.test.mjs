@@ -115,15 +115,16 @@ test("CS colour: no benchmark without a known lane", async () => {
     "game-client": "export const gameClient = { getAllData: async () => globalThis.__game, findMe: (d) => d.allPlayers[0] };",
     "lol-icons": "export const getChampionIconByName = async () => null;", prefs: "export const numPref = () => 6;",
   });
-  const colour = async (position) => {
+  const colour = async (position, gameTime = 600) => {
     const shown = {};
     globalThis.__actions = [{ isDial: () => true, setFeedback: async (f) => Object.assign(shown, f) }];
-    globalThis.__game = { allPlayers: [{ ...P("ORDER", position), scores: { kills: 0, deaths: 0, assists: 0, creepScore: 20, wardScore: 0 } }], gameData: { gameTime: 600 } };
+    globalThis.__game = { allPlayers: [{ ...P("ORDER", position), scores: { kills: 0, deaths: 0, assists: 0, creepScore: 20, wardScore: 0 } }], gameData: { gameTime } };
     const k = new KdaTracker();
     await (k.updateAll ?? k.updateKda ?? k.updateState).call(k);
     return shown.cs_line.color;
   };
   assert.equal(await colour("BOTTOM"), "#E74C3C");
+  assert.equal(await colour("BOTTOM", 420), "#AAAAAA", "too early: minions come in steps of 10");
   assert.equal(await colour("UTILITY"), "#AAAAAA");
   assert.equal(await colour("NONE"), "#AAAAAA");
 });

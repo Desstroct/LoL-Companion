@@ -19,6 +19,8 @@ import { getRankedEmblemIcon } from "../services/lol-icons";
 import { tierToAbsoluteLp } from "../services/rank-utils";
 import { numPref } from "../services/prefs";
 import { HoldDetector } from "../services/hold";
+import { FREE_PHASES } from "../services/insights";
+import { gameMode } from "../services/game-mode";
 
 const logger = streamDeck.logger.createScope("SessionStats");
 
@@ -112,7 +114,8 @@ export class SessionStats extends SingletonAction<SessionStatsSettings> {
 	}
 
 	override onWillDisappear(ev: WillDisappearEvent<SessionStatsSettings>): void | Promise<void> {
-		this.actionStates.delete(ev.action.id);
+		// The session goes on while another page is shown: only what was drawn is forgotten
+		this.getState(ev.action.id).lastDisplay = "";
 		this.hold.cancel(ev.action.id);
 		if (this.actions.length === 0) this.stopPolling();
 	}
@@ -293,11 +296,10 @@ export class SessionStats extends SingletonAction<SessionStatsSettings> {
 			// Calculate streak from match history (scoped to session)
 			const queueId = queueKey === "RANKED_SOLO_5x5" ? 420 : 440;
 			const streak = this.calculateStreak(matches, queueId, state.sessionStart);
-			// Tilt guard: 3+ losses in a row — nudge the player to take a break
-			const tilted = streak <= -numPref("tiltStreak");
+			// Never during a draft or a game: it would read as leaving
+			const tilted = streak <= -numPref("tiltStreak") && FREE_PHASES.has(gameMode.getPhase());
 			let streakStr = "";
 			if (streak > 0) streakStr = `🔥 ${streak}W`;
-			else if (tilted) streakStr = `💀 ${Math.abs(streak)}L — Break?`;
 			else if (streak < 0) streakStr = `💀 ${Math.abs(streak)}L`;
 
 			// Most-played champion + avg KDA this session
@@ -309,7 +311,7 @@ export class SessionStats extends SingletonAction<SessionStatsSettings> {
 			// Current rank info
 			const tierLabel = TIER_SHORT[entry.tier] ?? entry.tier;
 			// Dedup
-			const displayKey = `${queueKey}|${entry.tier}|${entry.division}|${entry.leaguePoints}|${entry.wins}|${entry.losses}|${streak}|${champStats?.name}`;
+			const displayKey = `${queueKey}|${entry.tier}|${entry.division}|${entry.leaguePoints}|${entry.wins}|${entry.losses}|${streak}|${tilted}|${champLine}`;
 			if (displayKey === state.lastDisplay) continue;
 			state.lastDisplay = displayKey;
 
@@ -318,7 +320,7 @@ export class SessionStats extends SingletonAction<SessionStatsSettings> {
 			const streakColor = streak > 0 ? GREEN : streak < 0 ? RED : "#888888";
 			if (a.isDial()) {
 				await a.setFeedback({
-					title: tilted ? `⚠ ${qLabel} · ${tierLabel} ${entry.division}` : `${qLabel} · ${tierLabel} ${entry.division}`,
+					title: `${qLabel} · ${tierLabel} ${entry.division}`,
 					record_text: totalGames > 0
 						? `${sessionWins}W ${sessionLosses}L (${sessionWR}%)`
 						: "No games yet",
@@ -329,7 +331,7 @@ export class SessionStats extends SingletonAction<SessionStatsSettings> {
 						bar_fill_c: totalGames > 0 ? (sessionWR >= 50 ? GREEN : RED) : "#555",
 					},
 					rank_icon: rankIcon ?? "",
-					champ_text: champLine,
+					champ_text: tilted ? { value: "Take a break?", color: RED } : { value: champLine, color: "#AAAAAA" },
 				});
 			} else {
 				if (rankIcon) await a.setImage(rankIcon);
@@ -341,6 +343,7 @@ export class SessionStats extends SingletonAction<SessionStatsSettings> {
 				}
 				lines.push(lpStr);
 				if (streakStr) lines.push(streakStr);
+				if (tilted) lines.push("Break?");
 				await a.setTitle(lines.join("\n"));
 			}
 		}

@@ -1,0 +1,22 @@
+import type { GameClientAllData } from "../types/lol";
+
+/** "843g", "1.3k". Never rounded up: 1299 is not enough for something that costs 1300. */
+export function formatGold(gold: number): string {
+	const g = Math.max(0, Math.floor(gold));
+	return g >= 1000 ? `${(Math.floor(g / 100) / 10).toFixed(1)}k` : `${g}g`;
+}
+
+/**
+ * The live game gives the COMBINE cost of an item as its price (Berserker's Greaves: 300, not 1100; seen
+ * in a real game, patch 16.24). Replace it by the full price, so that a finished item is not worth less
+ * than its components. An item we do not know keeps the price of the game.
+ */
+export function withFullPrices(data: GameClientAllData, totalOf: (itemId: string) => number | undefined): GameClientAllData {
+	return {
+		...data,
+		allPlayers: data.allPlayers.map((p) => ({
+			...p,
+			items: (p.items ?? []).map((i) => ({ ...i, price: totalOf(String(i.itemID)) ?? i.price })),
+		})),
+	};
+}

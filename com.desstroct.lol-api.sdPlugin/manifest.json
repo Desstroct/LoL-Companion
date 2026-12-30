@@ -1,6 +1,6 @@
 {
 	"Name": "LoL Companion",
-	"Version": "1.8.0.0",
+	"Version": "1.8.1.0",
 	"Author": "Desstroct",
 	"Actions": [
 		{
@@ -188,7 +188,7 @@
 			"Name": "Coach Insights",
 			"UUID": "com.desstroct.lol-api.coach-insights",
 			"Icon": "imgs/actions/coach-insights/icon",
-			"Tooltip": "Personal performance insights from your match history: form, best/worst champions, tilt factor, game length patterns, best hours. Rotate or press to cycle.",
+			"Tooltip": "Personal performance insights from your match history: form, gold at 15 minutes in your last game, clear differences between your champions, and a reminder after several losses. Rotate or press to cycle.",
 			"PropertyInspectorPath": "ui/coach-insights.html",
 			"Controllers": [
 				"Keypad",
@@ -213,7 +213,7 @@
 			"Name": "Comp Check",
 			"UUID": "com.desstroct.lol-api.comp-check",
 			"Icon": "imgs/actions/comp-check/icon",
-			"Tooltip": "Analyzes both team compositions: AP/AD damage split, frontline presence, and itemization advice (stack armor/MR). Works in champ select and in game.",
+			"Tooltip": "Analyzes both team compositions: AP/AD damage split, and what the enemy team calls for (armor, MR, anti-heal, penetration). Works in champ select and in game.",
 			"PropertyInspectorPath": "ui/comp-check.html",
 			"Controllers": [
 				"Keypad",
@@ -335,7 +335,7 @@
 			"Name": "Session Stats",
 			"UUID": "com.desstroct.lol-api.session-stats",
 			"Icon": "imgs/actions/session-stats/icon",
-			"Tooltip": "Tracks wins, losses, LP delta, and win/loss streaks across your current gaming session. Press to reset session. Dial: rotate to switch queues.",
+			"Tooltip": "Tracks wins, losses, LP delta, and win/loss streaks across your current gaming session. Hold to reset the session. Dial: rotate to switch queues.",
 			"PropertyInspectorPath": "ui/session-stats.html",
 			"Controllers": [
 				"Keypad",

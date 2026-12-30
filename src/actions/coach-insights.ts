@@ -13,13 +13,10 @@ import { playerProfile } from "../services/player-profile";
 import { laneRecords } from "../services/lane-records";
 import { numPref } from "../services/prefs";
 import { gameMode } from "../services/game-mode";
-import type { GameflowPhase } from "../types/lol";
-import { brake, lossesInARow, type CoachInsight } from "../services/insights";
+import { brake, FREE_PHASES, lossesInARow, type CoachInsight } from "../services/insights";
 
 const logger = streamDeck.logger.createScope("CoachInsights");
 
-/** Phases in which the player can still stop without leaving anyone. */
-const FREE_PHASES: ReadonlySet<GameflowPhase> = new Set<GameflowPhase>(["None", "Lobby", "Matchmaking", "WaitingForStats", "PreEndOfGame", "EndOfGame"]);
 
 /**
  * Coach Insights action — what your own Summoner's Rift games show (League client, up to 300 kept):

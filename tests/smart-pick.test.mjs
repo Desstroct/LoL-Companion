@@ -361,13 +361,13 @@ const MIXED = [scored("Kog'Maw", 55), scored("Twitch", 54), scored("Jinx", 52, t
 const shown = () => [1, 2, 3].map((i) => dial.shown[`champ${i}_name`]);
 const hold = (action) => sp.longPress(action.id);
 
-test("your champions come first, then one other that scores better, marked NEW", async () => {
+test("your champions come first, then one other that scores better, marked TRY", async () => {
   await appear();
   stats.picks = async () => MIXED;
   await poll(draft({ position: "bottom" }));
   assert.match(key.shown.title, /★Jinx/);
   assert.deepEqual(shown(), ["★Jinx", "★Ashe", "Kog'Maw"]);
-  assert.match(dial.shown.champ3_wr, /^NEW 55/);
+  assert.match(dial.shown.champ3_wr, /^TRY 55%$/);
   assert.match(dial.shown.title, /Yours/);
   await sp.onDialRotate({ action: dial, payload: { ticks: 5 } });
   assert.deepEqual(shown(), ["★Jinx", "★Ashe", "Kog'Maw"], "nothing else to scroll to");
@@ -415,8 +415,24 @@ test("a hard matchup is said on the key and the dial, with the measured chances"
   await appear();
   stats.picks = async () => [{ ...scored("Jinx", 49.6, true, 47), personal: 2.6, games: 3000 }];
   await poll(draft({ position: "bottom" }));
-  assert.match(key.shown.title, /^HARD ★Jinx\nBOT 47%$/);
-  assert.equal(dial.shown.champ1_wr, "HARD 47%");
+  assert.match(key.shown.title, /^RISKY\n★Jinx\nBOT 47%$/);
+  assert.equal(dial.shown.champ1_wr, "RISKY 47%");
+});
+
+test("the bonus for knowing a champion is never shown as a chance to win", async () => {
+  await appear();
+  stats.picks = async () => [{ ...scored("Jinx", 55.4, true, 52.4), personal: 3 }, { ...scored("Ashe", 51.2, true, 48.6), personal: 2.6 }];
+  await poll(draft({ position: "bottom" }));
+  assert.equal(key.shown.title, "★Jinx\nBOT 52%");
+  assert.deepEqual([dial.shown.champ1_wr, dial.shown.champ2_wr], ["52%", "49%"]);
+});
+
+test("Counter shows the matchup alone, without the team part", async () => {
+  await appear();
+  setGlobal({ smartPickMode: "counter" });
+  stats.picks = async () => [{ ...pick("Twitch"), score: 56, counter: 52, synergy: 4 }];
+  await poll(draft({ position: "bottom" }));
+  assert.match(key.shown.title, /52%$/);
 });
 
 // ── Bans before and after a champion is declared ──

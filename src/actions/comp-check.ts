@@ -26,8 +26,9 @@ const GRAY = "#AAAAAA";
  * Champ select (LCU): analyzes both drafts as picks lock in.
  * In game (Live Client): analyzes final comps for itemization advice.
  *
- * Shows AP/AD damage split of each team, frontline presence, and one
- * actionable advice line ("Stack armor", "No frontline", ...). In game, what
+ * Shows AP/AD damage split of each team and one line about the
+ * enemy team ("Stack armor"). No verdict on your own team: measured on real
+ * drafts, such rules (balance, frontline) predicted nothing. In game, what
  * the enemy team calls for comes first, with the names behind it
  * ("Anti-heal: Soraka, Aatrox").
  */
@@ -146,27 +147,11 @@ export class CompCheck extends SingletonAction {
 				adviceColor = GREEN;
 			}
 		}
-		if (!advice && ally.count >= 3) {
-			if (!ally.hasTank && ally.avgDefense < 5.5) {
-				advice = "⚠ No frontline";
-				adviceColor = YELLOW;
-			} else if (ally.adCount >= 3 && ally.apCount === 0) {
-				advice = "⚠ All AD comp";
-				adviceColor = YELLOW;
-			} else if (ally.apCount >= 3 && ally.adCount === 0) {
-				advice = "⚠ All AP comp";
-				adviceColor = YELLOW;
-			} else {
-				advice = "✓ Balanced comp";
-				adviceColor = GREEN;
-			}
-		}
 
 		// Enemy damage split bar: share of AD (red) vs AP (blue-ish bg)
 		const enemyDmgTotal = enemy.apCount + enemy.adCount;
 		const adShare = enemyDmgTotal > 0 ? Math.round((enemy.adCount / enemyDmgTotal) * 100) : 50;
 
-		const allyColor = ally.count >= 3 && !ally.hasTank ? YELLOW : "#FFFFFF";
 		const enemyColor = enemyDmgTotal >= 3 && (adShare >= 75 || adShare <= 25) ? GREEN : "#FFFFFF";
 
 		const displayKey = `${allyStr}|${enemyStr}|${advice}|${adShare}`;
@@ -177,7 +162,7 @@ export class CompCheck extends SingletonAction {
 			if (a.isDial()) {
 				await a.setFeedback({
 					title: "COMP CHECK",
-					ally_text: { value: allyStr, color: allyColor },
+					ally_text: { value: allyStr, color: "#FFFFFF" },
 					enemy_text: { value: enemyStr, color: enemyColor },
 					advice_text: { value: advice, color: adviceColor },
 					dmg_bar: { value: adShare, bar_fill_c: RED },
@@ -186,20 +171,19 @@ export class CompCheck extends SingletonAction {
 				await a.setImage("");
 				const allyShort = ally.count > 0 ? compLabel(ally) : "—";
 				const enemyShort = enemy.count > 0 ? `vs ${compLabel(enemy)}` : "";
-				const adviceShort = need ? needAdvice(need, 0) : advice.replace("→ ", "").replace("⚠ ", "⚠").replace("✓ ", "✓");
+				const adviceShort = need ? needAdvice(need, 0) : advice.replace("→ ", "");
 				await a.setTitle(`${allyShort}\n${enemyShort}\n${adviceShort}`);
 			}
 		}
 	}
 }
 
-/** Compact comp label: "2AP 2AD +Tank" / "4AD!" */
+/** Compact comp label: "2AP 2AD" */
 function compLabel(p: TeamProfile): string {
 	const parts: string[] = [];
 	if (p.apCount > 0) parts.push(`${p.apCount}AP`);
 	if (p.adCount > 0) parts.push(`${p.adCount}AD`);
 	const mixed = p.count - p.apCount - p.adCount;
 	if (mixed > 0) parts.push(`${mixed}mx`);
-	if (p.hasTank) parts.push("🛡");
 	return parts.join(" ") || "—";
 }

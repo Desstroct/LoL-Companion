@@ -8,6 +8,7 @@ import streamDeck from "@elgato/streamdeck";
 import { gameClient } from "../services/game-client";
 import { getChampionIconByName } from "../services/lol-icons";
 import { numPref } from "../services/prefs";
+import { formatGold } from "../services/gold";
 import { toLane } from "../services/my-lane";
 
 const logger = streamDeck.logger.createScope("KdaTracker");
@@ -105,10 +106,10 @@ export class KdaTracker extends SingletonAction {
 		const csPerMin = csRate !== null ? csRate.toFixed(1) : "—";
 
 		// CS/min benchmark color by role (laners: 8/6, jungle: 7/5.5).
-		// Neutral for supports (no CS benchmark), without a known lane, and before 4 min (numbers too noisy).
+		// Neutral for supports (no CS benchmark), without a known lane, and before 8 min: the live game counts minions in steps of 10.
 		let csColor = "#AAAAAA";
 		const lane = toLane(me.position);
-		if (csRate !== null && gameTimeMinutes >= 4 && lane !== null && lane !== "support") {
+		if (csRate !== null && gameTimeMinutes >= 8 && lane !== null && lane !== "support") {
 			const jungle = lane === "jungle";
 			const good = numPref(jungle ? "csGoodJungle" : "csGoodLaner");
 			const ok = Math.min(numPref(jungle ? "csOkJungle" : "csOkLaner"), good);
@@ -116,7 +117,6 @@ export class KdaTracker extends SingletonAction {
 		}
 
 		const gold = allData.activePlayer?.currentGold ?? 0;
-		const goldStr = gold >= 1000 ? `${(gold / 1000).toFixed(1)}k` : `${gold}`;
 
 		// Kill participation: (K+A) / team total kills
 		const teamKills = allData.allPlayers
@@ -125,7 +125,7 @@ export class KdaTracker extends SingletonAction {
 		const kp = teamKills > 0 ? Math.round(((kills + assists) / teamKills) * 100) : 0;
 
 		const kdaLine = `${kills}/${deaths}/${assists}`;
-		const csLine = `${creepScore}cs ${csPerMin}/m · ${goldStr}g`;
+		const csLine = `${creepScore}cs ${csPerMin}/m · ${formatGold(gold)}`;
 		const kdaRatio = deaths === 0 ? `Perfect ${kda}` : `${kda} KDA`;
 
 		// KDA bar: map 0-10 KDA to 0-100%, cap at 100

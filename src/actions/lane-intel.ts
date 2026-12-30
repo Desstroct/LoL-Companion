@@ -10,6 +10,7 @@ import { gameMode } from "../services/game-mode";
 import { getChampionIconByName } from "../services/lol-icons";
 import type { GamePlayer } from "../types/lol";
 import { numPref } from "../services/prefs";
+import { formatGold } from "../services/gold";
 import { toLane } from "../services/my-lane";
 import { duelRecord, formatDuel, isFed, type DuelRecord } from "../services/lane-events";
 
@@ -20,10 +21,6 @@ const RED = "#E74C3C";
 const GRAY = "#AAAAAA";
 
 /** Format gold value: 1250 → "1.3k", 850 → "850" */
-function fmtG(g: number): string {
-	return g >= 1000 ? `${(g / 1000).toFixed(1)}k` : `${Math.round(g)}`;
-}
-
 /**
  * Lane Intel action — live surveillance of your lane opponent.
  *
@@ -33,7 +30,7 @@ function fmtG(g: number): string {
  * Shows:
  *   - Level comparison with power-spike alerts (6 / 11 / 16)
  *   - Item value differential (gold-lead proxy)
- *   - Enemy death timer (window to push/roam)
+ *   - Enemy death timer (the time only: whether to push is not something the scoreboard tells)
  */
 @action({ UUID: "com.desstroct.lol-api.lane-intel" })
 export class LaneIntel extends SingletonAction {
@@ -125,7 +122,7 @@ export class LaneIntel extends SingletonAction {
 		const diff = myVal - foeVal;
 		const csGap = numPref("laneCsGap");
 		const itemGap = numPref("laneItemGap");
-		const itemShort = Math.abs(diff) < itemGap ? "even" : `${diff > 0 ? "+" : "-"}${fmtG(Math.abs(diff))}`;
+		const itemShort = Math.abs(diff) < itemGap ? "even" : `${diff > 0 ? "+" : "-"}${formatGold(Math.abs(diff))}`;
 		const total = myVal + foeVal;
 		const barValue = total > 0 ? Math.round((myVal / total) * 100) : 50;
 
@@ -155,7 +152,7 @@ export class LaneIntel extends SingletonAction {
 		let spikeStr: string;
 		let spikeColor: string;
 		if (enemy.isDead) {
-			spikeStr = `💀 Dead ${Math.ceil(enemy.respawnTimer)}s — push!`;
+			spikeStr = `💀 Foe dead ${Math.ceil(enemy.respawnTimer)}s`;
 			spikeColor = GREEN;
 		} else {
 			const spike = [16, 11, 6].find((l) => foeLevel >= l && myLevel < l);
@@ -212,7 +209,7 @@ export class LaneIntel extends SingletonAction {
 				const alertShort = enemy.isDead
 					? `💀${Math.ceil(enemy.respawnTimer)}s`
 					: spikeStr.startsWith("⚠") ? "⚠" : "";
-				const diffShort = Math.abs(diff) < itemGap ? "" : ` ${diff > 0 ? "+" : "-"}${fmtG(Math.abs(diff))}`;
+				const diffShort = Math.abs(diff) < itemGap ? "" : ` ${diff > 0 ? "+" : "-"}${formatGold(Math.abs(diff))}`;
 				const csShort = csDiff === 0 ? "" : `CS${csSign}${csDiff}`;
 				await a.setTitle(`${myLevel}v${foeLevel}${diffShort}\n${alertShort || csShort}`);
 			}

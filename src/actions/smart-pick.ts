@@ -39,10 +39,17 @@ async function savedMode(): Promise<PickMode> {
 
 const MODE_LABEL: Record<PickMode, string> = { yours: "Yours", mix: "Mix", counter: "Counter" };
 
-/** "[A] 52.3%", "NEW 53.1%", or "HARD 48%": there, the measured chances alone, without the bonus for knowing the champion. */
-function verdict(p: RankedPick): { tag: string; percent: string } {
-	if (p.hard) return { tag: "HARD", percent: `${measured(p).toFixed(0)}%` };
-	return { tag: p.isNew ? "NEW" : getTier(p.score), percent: `${p.score.toFixed(1)}%` };
+/**
+ * What is said about a pick. The percentage is always the measured win rate (matchup and teams): the bonus for
+ * knowing the champion decides the order, but it is not a chance to win and is never shown as one.
+ */
+function verdict(p: RankedPick): { tag: string; percent: string; color: string } {
+	const wr = measured(p);
+	return {
+		tag: p.hard ? "RISKY" : p.isNew ? "TRY" : "",
+		percent: `${wr.toFixed(0)}%`,
+		color: p.hard || wr < 49 ? "#E74C3C" : wr >= 51 ? "#2ECC71" : "#FFFFFF",
+	};
 }
 
 /** Champions of yours a ban is chosen for, before you declare one. */
@@ -224,7 +231,7 @@ export class SmartPick extends SingletonAction<SmartPickSettings> {
 		await a.setImage(icon ?? "");
 		const star = best.comfort ? "★" : "";
 		const { tag, percent } = verdict(best);
-		await a.setTitle(`${tag} ${star}${best.name}\n${lane}${percent}`);
+		await a.setTitle(`${tag ? `${tag}\n` : ""}${star}${best.name}\n${lane}${percent}`);
 	}
 
 	/** Replace everything on screen by a message: no champion of an earlier view may stay beside it. */
@@ -304,8 +311,7 @@ export class SmartPick extends SingletonAction<SmartPickSettings> {
 				const idx = startIdx + col;
 				if (idx >= total) return { icon: "", name: "", wr: "" as string | { value: string; color: string } };
 				const pick = picks[idx];
-				const { tag, percent } = verdict(pick);
-				const wrColor = pick.hard ? "#E74C3C" : pick.score >= 54 ? "#2ECC71" : pick.score >= 50 ? "#F1C40F" : "#E74C3C";
+				const { tag, percent, color } = verdict(pick);
 				const icon = await getChampionIcon(pick.alias);
 				const star = pick.comfort ? "★" : "";
 				const maxLen = pick.comfort ? 8 : 9;
@@ -313,7 +319,7 @@ export class SmartPick extends SingletonAction<SmartPickSettings> {
 				return {
 					icon: icon ?? "",
 					name: shortName,
-					wr: { value: `${tag} ${percent}`, color: wrColor } as string | { value: string; color: string },
+					wr: { value: tag ? `${tag} ${percent}` : percent, color } as string | { value: string; color: string },
 				};
 			}),
 		);
@@ -662,10 +668,4 @@ export class SmartPick extends SingletonAction<SmartPickSettings> {
 	}
 }
 
-function getTier(wr: number): string {
-	if (wr >= 54) return "[S]";
-	if (wr >= 52) return "[A]";
-	if (wr >= 50) return "[B]";
-	return "[C]";
-}
 

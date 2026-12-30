@@ -64,7 +64,8 @@ const NUM_SPECS = {
 	csGoodJungle: { def: 7, min: 4, max: 10 },
 	csOkJungle: { def: 5.5, min: 3, max: 9 },
 	shopPromptGold: { def: 300, min: 100, max: 1500 },
-	laneCsGap: { def: 8, min: 3, max: 25, integer: true },
+	// The live game counts minions in steps of 10: a gap of 10 can be one minion
+	laneCsGap: { def: 15, min: 3, max: 25, integer: true },
 	laneItemGap: { def: 300, min: 100, max: 1500 },
 	synergyWeight: { def: 1, min: 0, max: 2 },
 	personalWeight: { def: 1, min: 0, max: 2 },

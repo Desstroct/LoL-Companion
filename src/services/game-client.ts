@@ -1,4 +1,6 @@
 import https from "node:https";
+import { dataDragon } from "./data-dragon";
+import { withFullPrices } from "./gold";
 import type { GameClientAllData, GamePlayer, GameData, GameEvents, ActivePlayer } from "../types/lol";
 
 
@@ -80,7 +82,7 @@ export class GameClient {
 
 		const data = await this.request<GameClientAllData>("/liveclientdata/allgamedata");
 		if (data) {
-			this.cachedData = data;
+			this.cachedData = withFullPrices(data, (id) => dataDragon.getItem(id)?.gold?.total);
 			this.lastFetchTime = now;
 		} else {
 			this.cachedData = null;

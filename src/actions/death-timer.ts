@@ -8,6 +8,7 @@ import streamDeck from "@elgato/streamdeck";
 import { gameClient } from "../services/game-client";
 import { getChampionIconByName } from "../services/lol-icons";
 import { numPref } from "../services/prefs";
+import { formatGold } from "../services/gold";
 
 const logger = streamDeck.logger.createScope("DeathTimer");
 
@@ -101,9 +102,9 @@ export class DeathTimer extends SingletonAction {
 		if (me.isDead) {
 			const respawnSec = Math.ceil(me.respawnTimer);
 			// You can shop while dead: unspent gold is the actionable part of a death
-			const gold = Math.floor(allData.activePlayer?.currentGold ?? 0);
+			const gold = allData.activePlayer?.currentGold ?? 0;
 			const canShop = gold >= numPref("shopPromptGold");
-			const goldStr = gold >= 1000 ? `${(gold / 1000).toFixed(1)}k` : `${gold}`;
+			const goldStr = formatGold(gold);
 			const barValue = Math.min(100, Math.round((respawnSec / 60) * 100));
 
 			for (const a of this.actions) {
