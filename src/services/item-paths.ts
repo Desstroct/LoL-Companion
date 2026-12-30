@@ -196,6 +196,22 @@ export function planPath(
 	return out;
 }
 
+/** Under this share of the players with the same items, a purchase is not brought forward. */
+const MIN_FORWARD_SHARE = 0.1;
+
+/**
+ * May `item` be bought next, out of the planned order? Only after a first finished item, and only if enough
+ * players do it from the same items. One fed enemy put Zhonya's before Rylai's on a support Swain (1% of the
+ * games, 35% once Rylai's is there), and a losing Jinx was sent to Guardian Angel first.
+ * `owned`: finished items of the champion's pool, without boots.
+ */
+export function canComeForward(data: PathData | undefined, owned: number[], item: number): boolean {
+	if (!data || owned.length === 0) return false;
+	const cands = candidatesFor(data, new Set(owned), 0);
+	const total = cands.reduce((s, c) => s + c.games, 0);
+	return total > 0 && (cands.find((c) => c.item === item)?.games ?? 0) / total >= MIN_FORWARD_SHARE;
+}
+
 /** Share of the games from which the items of the style itself are preferred to neutral ones. */
 const MIN_EXACT_SHARE = 0.2;
 

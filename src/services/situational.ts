@@ -40,7 +40,7 @@ export interface DetectedNeed {
 }
 
 /** From this price an item is a finished one (not a starter, a component or boots). */
-const COMPLETED_COST = 2000;
+export const COMPLETED_COST = 2000;
 /** Healing points needed: one per healing champion or finished healing item, one more when fed. */
 const MIN_HEAL_POINTS = 2;
 const MIN_ARMOR_STACKERS = 3;

@@ -111,3 +111,14 @@ test("cachedUniverse and itemPopularity describe the champion's item pool", () =
   const pop = itemPopularity(ahri);
   assert.ok(pop.get(itemId("Malignance")) > pop.get(itemId("Void Staff")), "Malignance is far more played than Void Staff");
 });
+
+test("an item comes forward only if players buy it at that point", async () => {
+  const { canComeForward } = await loadTs("src/services/item-paths.ts");
+  // Swain support, 16.24: 1 = Rylai's, 2 = Zhonya's, 3 = Liandry's, 4 = Spirit Visage
+  const data = { bootsSlot: 0, boots: [], steps: { 1: [["1", 19386, 0], ["2", 268, 0]], 2: [["1_2", 14123, 0], ["1_3", 10936, 0], ["1_4", 2412, 0]] } };
+  assert.equal(canComeForward(data, [], 2), false, "never the first item");
+  assert.equal(canComeForward(data, [1], 2), true);
+  assert.equal(canComeForward(data, [1], 4), false, "9%");
+  assert.equal(canComeForward(data, [2], 1), false, "nothing known from there");
+  assert.equal(canComeForward(undefined, [1], 2), false);
+});

@@ -22,8 +22,8 @@ import { getItemIcon, prefetchItemIcons } from "../services/lol-icons";
 import { HoldDetector } from "../services/hold";
 import { flagPref, getPref } from "../services/prefs";
 import { assessGameState, adaptOrderToState, type GameState } from "../services/game-state";
-import { cachedUniverse, itemPopularity, mergePlan, planPath, PATH_MAX_DEPTH, type PathStep } from "../services/item-paths";
-import { suggest, placeItem, NEED_TAG, type Suggestion } from "../services/situational";
+import { canComeForward, cachedUniverse, itemPopularity, mergePlan, planPath, PATH_MAX_DEPTH, type PathStep } from "../services/item-paths";
+import { COMPLETED_COST, suggest, placeItem, NEED_TAG, type Suggestion } from "../services/situational";
 import { boughtAs, withoutExclusive, wrongStyle } from "../services/item-rules";
 import { itemLookups, readEnemyNeeds } from "../services/enemy-needs";
 import { championStats } from "../services/champion-stats";
@@ -427,18 +427,21 @@ export class BestItem extends SingletonAction {
 				: rawBuild;
 
 			// Behind: bring a defensive item already in the build forward (can be switched off)
-			const order = flagPref("adaptiveItems")
+			const inOrder = { build: bootsAdapted, changed: false };
+			const safe = flagPref("adaptiveItems")
 				? adaptOrderToState(bootsAdapted, this.gameState, {
 					isOwned: (id) => isItemOwned(id, playerItemIds),
 					tagsOf: (id) => dataDragon.getItem(String(id))?.tags ?? [],
 					isBoots: (id) => dataDragon.isBootsItem(id),
 					enemyType,
 				})
-				: { build: bootsAdapted, changed: false };
+				: inOrder;
+			const order = nextIsUsual(state.currentBuild, bootsAdapted, safe.build, playerItemIds) ? safe : inOrder;
 			// Situational item against what the enemy team owns (can be switched off)
-			const situation = flagPref("situationalItems")
+			const answer = flagPref("situationalItems")
 				? planSituational(state.currentBuild, style, order.build, playerItemIds, me, enemies)
 				: null;
+			const situation = answer && nextIsUsual(state.currentBuild, order.build, answer.build, playerItemIds) ? answer : null;
 			const advised = situation ? situation.build : order.build;
 			const build = startedFirst(advised, ownedCounts, (id) => isItemOwned(id, playerItemIds), itemInfo);
 			const finishing = build !== advised;
@@ -515,7 +518,7 @@ export class BestItem extends SingletonAction {
 				let nextIdx = this.findNextItemIndex(build, playerItemIds, waitsForBoots);
 				if (nextIdx === -1 && waitsForBoots) nextIdx = this.findNextItemIndex(build, playerItemIds, false);
 
-				if (nextIdx === -1) {
+				if (nextIdx === -1 || finishedCount(myItems) >= INVENTORY_SLOTS) {
 					// Full build complete!
 					if (a.isDial()) {
 						await a.setFeedback({
@@ -732,6 +735,23 @@ function planSituational(
 
 	const placed = placeItem(base, pick.item, (id) => isItemOwned(id, playerItemIds), (id) => dataDragon.isBootsItem(id));
 	return placed ? { ...pick, build: placed } : null;
+}
+
+/** Does the reordered build keep the same next item, or bring forward one that players do buy at this point? */
+function nextIsUsual(current: ItemBuild, before: number[], after: number[], playerItemIds: Set<number>): boolean {
+	const next = (build: number[]) => build.find((id) => !isItemOwned(id, playerItemIds) && !dataDragon.isBootsItem(id));
+	const item = next(after);
+	if (item === undefined || item === next(before)) return true;
+	const universe = current.paths ? cachedUniverse(current.paths) : new Set<number>();
+	return canComeForward(current.paths, [...playerItemIds].filter((id) => universe.has(id) && !dataDragon.isBootsItem(id)), item);
+}
+
+const INVENTORY_SLOTS = 6;
+
+/** Slots taken for good: finished items, boots and the support item. With six, a seventh item was still proposed. */
+function finishedCount(items: { itemID: number }[]): number {
+	return items.filter(({ itemID }) =>
+		itemLookups.costOf(itemID) >= COMPLETED_COST || getTier2Boots().has(itemID) || itemLookups.tagsOf(itemID).includes("GoldPer")).length;
 }
 
 /** The champion's items of this style, most played first. */
