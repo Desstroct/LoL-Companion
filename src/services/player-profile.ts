@@ -294,7 +294,7 @@ export class PlayerProfile {
 	/**
 	 * Bonus formula (clamped to ±3 WR points):
 	 *   - Mastery: +2 (≥100k pts), +1.5 (≥50k), +1 (≥20k), +0.5 (≥5k)
-	 *   - Recent WR (min 3 games): (WR − 50) × 0.06, clamped ±1.5
+	 *   - Recent WR: (WR − 50) × 0.06, clamped ±1.5, x games / (games + 10): 3 wins in a row prove little
 	 *
 	 * Champions absent from the map get UNKNOWN_PENALTY at lookup time —
 	 * the player has never touched them, a meta pick they can't pilot
@@ -310,7 +310,7 @@ export class PlayerProfile {
 
 		if (d.recentGames >= 3) {
 			const wr = (d.recentWins / d.recentGames) * 100;
-			bonus += Math.max(-1.5, Math.min(1.5, (wr - 50) * 0.06));
+			bonus += Math.max(-1.5, Math.min(1.5, (wr - 50) * 0.06)) * (d.recentGames / (d.recentGames + 10));
 		}
 
 		bonus = Math.max(-3, Math.min(3, bonus));

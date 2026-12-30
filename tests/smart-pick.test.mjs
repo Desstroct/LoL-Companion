@@ -405,3 +405,11 @@ test("the ranking chosen by a hold is kept for the next draft and for every key"
   await poll(draft({ position: "bottom" }));
   assert.match(key.shown.title, /Kog'Maw/);
 });
+
+test("a hard matchup is said on the key and the dial, with the measured chances", async () => {
+  await appear();
+  stats.picks = async () => [{ ...scored("Jinx", 49.6, true, 47), personal: 2.6, games: 3000 }];
+  await poll(draft({ position: "bottom" }));
+  assert.match(key.shown.title, /^HARD ★Jinx\nBOT 47%$/);
+  assert.equal(dial.shown.champ1_wr, "HARD 47%");
+});

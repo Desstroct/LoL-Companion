@@ -5,7 +5,7 @@ import { DiskCache } from "./disk-cache";
 import { UNKNOWN_CHAMPION_PENALTY } from "./player-profile";
 import { numPref } from "./prefs";
 import { toLane, type Lane } from "./my-lane";
-import { rankBanThreats, parseLaneTier, eligibleBlind, laneShares, aramLane, isLanePick, type BanThreat, type LanePick, type LaneShares } from "./draft-scoring";
+import { rankBanThreats, parseLaneTier, eligibleBlind, laneShares, aramLane, isLanePick, laneOffset, scaleOffset, type BanThreat, type LanePick, type LaneShares } from "./draft-scoring";
 
 const logger = streamDeck.logger.createScope("ChampionStats");
 
@@ -51,6 +51,8 @@ export interface PickResult {
 	comfort?: boolean;
 	/** Too few games against this opponent: `counter` is the win rate in the lane */
 	noMatchup?: boolean;
+	/** Games behind `counter`; missing when no opponent is known */
+	games?: number;
 	counter: number;
 	synergy: number;
 	personal: number;
@@ -61,7 +63,7 @@ export interface MatchupData {
 	alias: string;
 	/** Display name */
 	name: string;
-	/** Win rate of the reference champion VS this enemy */
+	/** Win rate of the reference champion VS this enemy, 50 = even (see scaleOffset) */
 	winRateVs: number;
 	/** Number of games in matchup sample */
 	games: number;
@@ -134,7 +136,7 @@ export class ChampionStats {
 		if (enemyAliases.length === 0) return [];
 
 		// Fetch matchup data for each enemy
-		const allMatchups: Map<string, { totalWr: number; count: number; name: string }> = new Map();
+		const allMatchups: Map<string, { totalWr: number; count: number; games: number; name: string }> = new Map();
 
 		// Fetch all enemy matchup pages in parallel
 		const [rows, shares] = await Promise.all([this.getLanePicks(lane, tier), this.getLaneShares()]);
@@ -155,8 +157,9 @@ export class ChampionStats {
 				if (existing) {
 					existing.totalWr += c.winRateVs;
 					existing.count += 1;
+					existing.games += c.games;
 				} else {
-					allMatchups.set(c.alias, { totalWr: c.winRateVs, count: 1, name: c.name });
+					allMatchups.set(c.alias, { totalWr: c.winRateVs, count: 1, games: c.games, name: c.name });
 				}
 			}
 		}
@@ -164,7 +167,7 @@ export class ChampionStats {
 		// Score = counter score + personal bonus (±3); team-effects.ts adds the team part
 		return [...allMatchups.entries()]
 			.filter(([_, v]) => v.count >= 1) // Must have data vs at least one enemy
-			.map(([alias, v]) => this.scoreCandidate(alias, v.name, v.totalWr / v.count, personalBonuses))
+			.map(([alias, v]) => ({ ...this.scoreCandidate(alias, v.name, v.totalWr / v.count, personalBonuses), games: v.games }))
 			.sort((a, b) => b.score - a.score);
 	}
 
@@ -306,9 +309,11 @@ export class ChampionStats {
 		tier = "emerald_plus",
 	): Promise<PickResult[]> {
 		const shares = await this.getLaneShares();
-		const rows = eligibleBlind(await this.getLanePicks(lane, tier)).filter((r) => isLanePick(r, lane, shares));
+		const all = await this.getLanePicks(lane, tier);
+		const offset = laneOffset(all);
+		const rows = eligibleBlind(all).filter((r) => isLanePick(r, lane, shares));
 		return rows
-			.map((r) => this.scoreCandidate(r.alias, r.name, r.wr, personalBonuses, "tier"))
+			.map((r) => this.scoreCandidate(r.alias, r.name, r.wr - offset, personalBonuses, "tier"))
 			.sort((a, b) => b.score - a.score);
 	}
 
@@ -364,7 +369,8 @@ export class ChampionStats {
 			return [];
 		}
 
-		const key = `${championAlias}:${lane}:${tier}:${patchParts[0]}.${patchParts[1]}`;
+		// "even50": the entries of the versions before 1.6.2 are on another scale
+		const key = `${championAlias}:${lane}:${tier}:${patchParts[0]}.${patchParts[1]}:even50`;
 		const cached = await this.cache.get(key);
 
 		if (cached) {
@@ -375,13 +381,14 @@ export class ChampionStats {
 		const best = await loadBest(`matchups:${championAlias}:${lane}`, currentPatch, `ep=counter&p=d&c=${championAlias}&lane=${lane}`, (json: LolalyticCounterResponse) => {
 			if (!Array.isArray(json?.counters)) return null;
 			const data: MatchupData[] = [];
+			const offset = scaleOffset(json.stats?.avgWr);
 			for (const c of json.counters) {
 				if (!c.cid || c.n < 50) continue; // Skip very low sample sizes
 				const champ = dataDragon.getChampionByKey(String(c.cid));
 				data.push({
 					alias: champ ? ChampionStats.toLolalytics(champ.id) : String(c.cid),
 					name: champ?.name ?? `Champion ${c.cid}`,
-					winRateVs: c.vsWr,
+					winRateVs: +(c.vsWr - offset).toFixed(2),
 					games: c.n,
 					defaultLane: c.defaultLane,
 					allWr: c.allWr,

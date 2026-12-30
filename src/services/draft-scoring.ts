@@ -53,6 +53,27 @@ export function rankBanThreats<T extends MatchupLike>(matchups: T[]): (T & BanTh
 		.sort((a, b) => b.impact - a.impact);
 }
 
+// ─────────── A scale where 50% is an even game ───────────
+
+/** Average measured on every page of patch 16.24, for an answer that does not give its own. */
+const USUAL_AVERAGE = 51.67;
+
+/**
+ * Points to take off a Lolalytics win rate. Its emerald_plus champions win 51.67% on average, not 50: read
+ * from both sides, a matchup added up to 103-105%, and the picks against a known opponent, taken from the
+ * opponent's page, looked 1.67 points worse than they are.
+ */
+export function scaleOffset(average: unknown): number {
+	const avg = Number(average);
+	return (avg >= 48 && avg <= 55 ? avg : USUAL_AVERAGE) - 50;
+}
+
+/** Same for a lane tier list, which gives no average: the one of its games. */
+export function laneOffset(rows: { wr: number; games: number }[]): number {
+	const games = rows.reduce((t, r) => t + r.games, 0);
+	return scaleOffset(games > 0 ? rows.reduce((t, r) => t + r.wr * r.games, 0) / games : undefined);
+}
+
 // ─────────── Blind picks (lane tier list) ───────────
 
 export interface LanePick {

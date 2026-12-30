@@ -2,7 +2,7 @@
 
 A comprehensive League of Legends companion plugin for Elgato Stream Deck and Stream Deck+.
 
-**Version:** 1.6.1  
+**Version:** 1.6.2  
 **Author:** Desstroct  
 **License:** Proprietary
 
@@ -22,7 +22,7 @@ A comprehensive League of Legends companion plugin for Elgato Stream Deck and St
 | Action | Description | Stream Deck+ |
 | -------- | ------------- | -------------- |
 | **Lobby Scanner** | Player info (champion, rank, win rate, mastery) | Dial: cycle players |
-| **Smart Pick** | Your own champions first, then at most one better outsider; scored on the lane matchup, your allies, the other enemies, your mastery and recent form; suggests bans during the ban phase | Dial: scroll picks |
+| **Smart Pick** | Your own champions first unless the matchup is measured as hard, plus at most one better outsider; scored on the lane matchup, your allies, the other enemies, your mastery and recent form; suggests bans during the ban phase | Dial: scroll picks |
 | **Auto Rune** | Auto-import optimal runes + summoner spells from Lolalytics | Dial: WR/Popular |
 | **Skill Order** | Recommended skill max order (Q > E > W) with level-by-level grid | Dial: Common/WR |
 | **Comp Check** | AP/AD split of both teams, frontline check, itemization advice | Dial |

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { loadTs, fixture } from "./helpers/load.mjs";
 import { STREAMDECK, DISK_CACHE, THROTTLED_FETCH, dataDragonStub, champKey } from "./helpers/stubs.mjs";
 
-const { rankBanThreats, parseLaneTier, eligibleBlind, BLIND_MIN_GAMES } = await loadTs("src/services/draft-scoring.ts");
+const { rankBanThreats, parseLaneTier, eligibleBlind, scaleOffset, BLIND_MIN_GAMES } = await loadTs("src/services/draft-scoring.ts");
 
 const M = (alias, winRateVs, games) => ({ alias, name: alias, winRateVs, games });
 
@@ -134,4 +134,30 @@ test("the same holds against a known opponent", async () => {
   const byName = new Map(fixture("champions.json").champions.map((c) => [c.name, c.key]));
   assert.deepEqual(picks.filter((p) => keys.has(byName.get(p.name))).map((p) => p.name), []);
   assert.ok(picks.length > 5);
+});
+
+test("win rates are given on a scale where 50% is an even game", async () => {
+  const raw = fixture("counters-darius-top.json");
+  const row = raw.counters.find((c) => c.n >= 1000 && c.defaultLane === "top");
+  const seen = (await cs.getCounters("darius", "top")).find((m) => m.games === row.n);
+  assert.ok(Math.abs(seen.winRateVs - (row.vsWr - 1.69)) < 0.011, "the page says its average is 51.69");
+  const against = (await cs.getBestCounterpicks("darius", "top")).find((m) => m.games === row.n);
+  assert.ok(Math.abs(seen.winRateVs + against.winRateVs - 100) < 0.011);
+});
+
+test("the lane tier list is on the same scale, and a payload without an average gets the usual one", async () => {
+  const rows = await cs.getLanePicks("middle");
+  const games = rows.reduce((t, r) => t + r.games, 0);
+  const average = rows.reduce((t, r) => t + r.wr * r.games, 0) / games;
+  const [first] = await cs.getBlindPicks("middle");
+  const drop = rows.find((r) => r.alias === first.alias).wr - first.counter;
+  assert.ok(average > 51, "the raw list is not centred on 50");
+  assert.ok(Math.abs(drop - (average - 50)) < 0.011);
+  assert.ok(Math.abs(scaleOffset(undefined) - 1.67) < 1e-9);
+  assert.ok(Math.abs(scaleOffset(0) - 1.67) < 1e-9);
+});
+
+test("a pick against an opponent carries the games behind it, a blind one does not", async () => {
+  assert.ok((await cs.getBestOverallPick(["darius"], "top")).every((p) => p.games >= 50));
+  assert.ok((await cs.getBlindPicks("middle")).every((p) => p.games === undefined));
 });
