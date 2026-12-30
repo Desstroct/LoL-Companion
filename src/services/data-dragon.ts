@@ -329,6 +329,9 @@ export class DataDragon {
 			if (isNaN(numId) || numId >= 200000) continue;
 			if (!item.tags.includes("Boots") || !item.tags.includes(tag)) continue;
 			if (!item.gold.purchasable || item.gold.total <= 500 || item.gold.total > 1500) continue;
+			// Only boots built from Boots: their upgrades (Armored Advance...) have better stats but
+			// cannot be bought until the game unlocks them
+			if (!item.from?.includes("1001")) continue;
 			const val = item.stats[stat] ?? 0;
 			if (val > bestStat) { bestStat = val; bestId = numId; }
 		}

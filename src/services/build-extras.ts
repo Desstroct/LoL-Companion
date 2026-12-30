@@ -23,6 +23,10 @@ export interface BuildExtras {
 	skills: SkillOption[];
 	/** Most played summoner spell pair for the lane */
 	spells: [number, number] | null;
+	/** Most played starting items, repeated when bought twice. Empty when unknown. */
+	start: number[];
+	/** Share (0-1) of each finished pair of boots among the games with one, by item id */
+	boots: Record<string, number>;
 }
 
 /** The parts of the `ep=build-full` payload used here. */
@@ -33,7 +37,14 @@ export interface BuildFullResponse {
 	skill15?: [number, number, number, number][];
 	/** ["4_12", win rate, pick rate, games] */
 	spells?: [string, number, number, number][];
+	/** ["1054_2003", win rate, pick rate, games] */
+	startSet?: [string, number, number, number][];
+	/** [item id (9999 = none), win rate, pick rate, games, average minute] */
+	boots?: number[][];
 }
+
+/** "No boots", Boots and the Magical Footwear rune's: not a choice of finished boots. */
+const NOT_FINISHED_BOOTS = new Set([9999, 1001, 2422]);
 
 const SMITE = 11;
 /** Under this many games nothing is concluded. */
@@ -84,10 +95,19 @@ export function parseBuildFull(json: BuildFullResponse, lane: string): BuildExtr
 		.sort((a, b) => b[3] - a[3])
 		.map(([s]) => s.split("_").map(Number))
 		.find((ids) => ids.length === 2 && ids.every((n) => n > 0) && ids.includes(SMITE) === (lane === "jungle"));
-	return { skills, spells: pair ? [pair[0], pair[1]] : null };
+
+	const start = [...(json.startSet ?? [])].filter((s) => s[3] >= MIN_GAMES).sort((a, b) => b[3] - a[3])[0];
+	const finished = (json.boots ?? []).filter(([id]) => !NOT_FINISHED_BOOTS.has(id));
+	const total = finished.reduce((s, b) => s + b[3], 0);
+	return {
+		skills,
+		spells: pair ? [pair[0], pair[1]] : null,
+		start: start ? start[0].split("_").map(Number).filter((n) => n > 0) : [],
+		boots: total >= MIN_GAMES ? Object.fromEntries(finished.map((b) => [String(b[0]), b[3] / total])) : {},
+	};
 }
 
-/** Skill orders and summoner spells of the current patch, per champion and lane. */
+/** Skill orders, summoner spells, starting items and boots of the current patch, per champion and lane. */
 class BuildExtrasService {
 	private cache = new DiskCache<BuildExtras>("build-extras.json", 12 * 60 * 60 * 1000);
 	private pending = new Map<string, Promise<BuildExtras | null>>();
@@ -107,7 +127,7 @@ class BuildExtrasService {
 
 	private async load(key: string, alias: string, lane: string, patch: string): Promise<BuildExtras | null> {
 		const cached = await this.cache.get(key);
-		if (cached) return cached.data;
+		if (cached?.data.boots) return cached.data; // entries cached before boots existed are refetched
 		// Current patch first, then the last 30 days while the new patch has too little data
 		for (const p of [patch, "30"]) {
 			const url = `${LOLALYTICS_API}/mega/?ep=build-full&v=1&patch=${p}&c=${alias}&lane=${lane}&tier=emerald_plus&queue=ranked&region=all`;
@@ -115,7 +135,7 @@ class BuildExtrasService {
 				const response = await throttledFetch(url, { signal: AbortSignal.timeout(10_000) });
 				if (!response.ok) continue;
 				const data = parseBuildFull((await response.json()) as BuildFullResponse, lane);
-				if (data.skills.length === 0 && !data.spells) continue;
+				if (data.skills.length === 0 && !data.spells && data.start.length === 0) continue;
 				await this.cache.set(key, data);
 				return data;
 			} catch (e) {

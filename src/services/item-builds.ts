@@ -3,6 +3,8 @@ import { dataDragon } from "./data-dragon";
 import { throttledFetch } from "./lolalytics-throttle";
 import { DiskCache } from "./disk-cache";
 import { compactPaths, type PathData } from "./item-paths";
+import { buildExtras } from "./build-extras";
+import { minStyleShare } from "./build-style";
 
 const logger = streamDeck.logger.createScope("ItemBuilds");
 
@@ -35,6 +37,10 @@ export interface ItemBuild {
 	 * Absent on builds cached before it existed: callers fall back to fullBuild.
 	 */
 	paths?: PathData;
+	/** The damage type the build follows, null when the one asked for is not really played */
+	style?: "ap" | "ad" | null;
+	/** Share (0-1) of each finished pair of boots on this champion; empty when unknown */
+	boots?: Record<string, number>;
 }
 
 /**
@@ -59,15 +65,16 @@ export class ItemBuilds {
 	 * @param championAlias Lolalytics alias (e.g., "aatrox", "masteryi")
 	 * @param lane Lolalytics lane (e.g., "top", "jungle", "middle", "bottom", "support")
 	 * @param style When provided, picks the most-played build of that damage type instead of overall most-played
+	 * @param weakStyle The style is only guessed from the runes: follow it only if it is common on the champion
 	 * @param tier Lolalytics tier param (e.g. "emerald_plus", "gold_plus") — defaults to emerald_plus
 	 */
-	async getBuild(championAlias: string, lane: string, style?: "ap" | "ad", tier = "emerald_plus"): Promise<ItemBuild | null> {
+	async getBuild(championAlias: string, lane: string, style?: "ap" | "ad", weakStyle = false, tier = "emerald_plus"): Promise<ItemBuild | null> {
 		const patch = this.getCurrentPatch();
-		const key = style ? `${championAlias}:${lane}:${style}:${tier}:${patch}` : `${championAlias}:${lane}:${tier}:${patch}`;
+		const key = style ? `${championAlias}:${lane}:${style}${weakStyle ? "?" : ""}:${tier}:${patch}` : `${championAlias}:${lane}:${tier}:${patch}`;
 		const cached = await this.cache.get(key);
 
-		// A build cached before path data existed is refetched rather than served without it
-		if (cached?.data.paths) {
+		// A build cached before path or boots data existed is refetched rather than served without it
+		if (cached?.data.paths && cached.data.boots) {
 			return cached.data;
 		}
 
@@ -104,11 +111,22 @@ export class ItemBuilds {
 						continue;
 					}
 
-					const build = this.extractBuild(json.itemSets, style, lane);
+					const followed = style && this.styleShare(json.itemSets, style) >= minStyleShare(weakStyle) ? style : undefined;
+					const build = this.extractBuild(json.itemSets, followed, lane);
 
 					if (!build || build.fullBuild.length === 0) {
 						logger.warn(`Parsed no build data for ${championAlias} ${lane} (patch=${p}, attempt ${attempt + 1})`);
 						continue;
+					}
+
+					build.style = followed ?? null;
+					const extras = await buildExtras.get(championAlias, lane);
+					build.boots = extras?.boots ?? {};
+					// What is really bought first, rather than a guess from the lane and the damage type
+					if (extras && extras.start.length > 0) build.startingItems = extras.start;
+					// The boots of a minority style (AD Kayle) are those of its own composition
+					if (!followed || this.styleShare(json.itemSets, followed) >= 0.5) {
+						build.fullBuild = this.withUsualBoots(build.fullBuild, build.boots);
 					}
 
 					if (p !== patch) {
@@ -131,6 +149,22 @@ export class ItemBuilds {
 		logger.error(`All patch attempts failed for ${championAlias} ${lane} build`);
 		const fallback = await this.cache.getRaw(key);
 		return fallback?.data ?? null;
+	}
+
+	/** Share (0-1) of the champion's games whose first items are of this damage type. */
+	private styleShare(sets: Record<string, [string, number, number][]>, style: "ap" | "ad"): number {
+		let all = 0, same = 0;
+		for (const [ids, games] of sets.itemSet3 ?? []) {
+			all += games;
+			if (this.classifyBuildStyle(ids.split("_").map(Number)) === style) same += games;
+		}
+		return all > 0 ? same / all : 0;
+	}
+
+	/** The best composition's boots are those of a few hundred games: use the champion's usual ones. */
+	private withUsualBoots(build: number[], boots: Record<string, number>): number[] {
+		const usual = Object.entries(boots).sort((a, b) => b[1] - a[1]).map(([id]) => Number(id)).find((id) => dataDragon.isBootsItem(id));
+		return usual ? build.map((id) => (dataDragon.isBootsItem(id) ? usual : id)) : build;
 	}
 
 	/** Extract major.minor patch from Data Dragon version (e.g. "16.11.1" → "16.11"). */

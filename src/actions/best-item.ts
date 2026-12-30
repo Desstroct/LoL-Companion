@@ -24,6 +24,8 @@ import { cachedUniverse, itemPopularity, mergePlan, planPath, PATH_MAX_DEPTH, ty
 import { suggest, placeItem, NEED_TAG, type Suggestion } from "../services/situational";
 import { itemLookups, readEnemyNeeds } from "../services/enemy-needs";
 import { championStats } from "../services/champion-stats";
+import { countItems, itemProgress, type ItemInfoOf } from "../services/item-progress";
+import { detectBuildStyle } from "../services/build-style";
 
 const logger = streamDeck.logger.createScope("BestItem");
 
@@ -42,6 +44,8 @@ interface BestItemState {
 	currentChampion: string | null;
 	currentLane: string | null;
 	currentStyle: "ap" | "ad" | null;
+	/** The style is only guessed from the runes */
+	weakStyle: boolean;
 	/** -1 = auto (next item), 0 = starting items, 1..N = build item at index N-1 */
 	browseIndex: number;
 	/** True once the auto-transition from slot 0 → auto has fired (prevents re-triggering) */
@@ -154,7 +158,7 @@ export class BestItem extends SingletonAction {
 	private getState(actionId: string): BestItemState {
 		let s = this.actionStates.get(actionId);
 		if (!s) {
-			s = { currentBuild: null, currentChampion: null, currentLane: null, currentStyle: null, browseIndex: 0, autoTransitioned: false };
+			s = { currentBuild: null, currentChampion: null, currentLane: null, currentStyle: null, weakStyle: false, browseIndex: 0, autoTransitioned: false };
 			this.actionStates.set(actionId, s);
 		}
 		return s;
@@ -243,11 +247,17 @@ export class BestItem extends SingletonAction {
 		// Rune trees can still be absent for a few ticks after the game starts —
 		// fall back to item-only detection instead of crashing the poll loop
 		const fullRunes = allData.activePlayer.fullRunes;
-		const detectedStyle = detectBuildStyle(
+		const { style: detectedStyle, weak: weakStyle } = detectBuildStyle(
 			me.items,
 			fullRunes?.primaryRuneTree?.id ?? 0,
 			fullRunes?.secondaryRuneTree?.id ?? 0,
+			itemLookups.tagsOf,
+			itemLookups.costOf,
 		);
+		// Magical Footwear gives free boots later and forbids buying any before that
+		const waitsForBoots = (fullRunes?.generalRunes ?? []).some((r) => r.id === MAGICAL_FOOTWEAR)
+			&& !me.items.some((i) => itemLookups.tagsOf(i.itemID).includes("Boots"));
+		const ownedCounts = countItems(me.items);
 
 		// Detect enemy team's damage type from their actual in-game items
 		const enemies = allData.allPlayers.filter(p => p.team !== me.team);
@@ -264,13 +274,14 @@ export class BestItem extends SingletonAction {
 			const state = this.getState(a.id);
 
 			const champChanged = champName !== state.currentChampion || lane !== state.currentLane;
-			const styleChanged = detectedStyle !== state.currentStyle;
+			const styleChanged = detectedStyle !== state.currentStyle || weakStyle !== state.weakStyle;
 			const needsFetch = champChanged || styleChanged || (!state.currentBuild && !this.buildPromise);
 
 			if (needsFetch) {
 				state.currentChampion = champName;
 				state.currentLane = lane;
 				state.currentStyle = detectedStyle;
+				state.weakStyle = weakStyle;
 				// Only hard-reset the build on a champion/lane change.
 				// On style change or missing build, keep the existing build visible while re-fetching.
 				if (champChanged) {
@@ -297,7 +308,7 @@ export class BestItem extends SingletonAction {
 
 					const alias = ItemBuilds.toAlias(champName);
 					const dataLane = lane === "aram" ? championStats.getAramLane(alias) : Promise.resolve(lane);
-					this.buildPromise = dataLane.then((l) => itemBuilds.getBuild(alias, l, detectedStyle ?? undefined)).catch((e) => {
+					this.buildPromise = dataLane.then((l) => itemBuilds.getBuild(alias, l, detectedStyle ?? undefined, weakStyle)).catch((e) => {
 						logger.error(`Failed to fetch build: ${e}`);
 						return null;
 					});
@@ -337,17 +348,19 @@ export class BestItem extends SingletonAction {
 			if (!state.currentBuild || state.currentBuild.fullBuild.length === 0) continue;
 
 			// ── Determine which item to display ──
+			// The style the build really follows (a rune guess can be refused, see build-style.ts)
+			const style = state.currentBuild.style ?? null;
 			const playerItemIds = new Set(me.items.map((i) => i.itemID));
 			const playerGold = allData.activePlayer.currentGold;
 
 			// Adapt boots to enemy damage type when player hasn't bought boots yet
 			// Conditional path: the next items follow what is actually owned (see item-paths.ts)
-			const plan = flagPref("conditionalItems") ? planBuild(state.currentBuild, state.currentStyle, playerItemIds) : null;
+			const plan = flagPref("conditionalItems") ? planBuild(state.currentBuild, style, playerItemIds) : null;
 			const rawBuild = plan ? plan.build : state.currentBuild.fullBuild;
 			const planShare = new Map((plan?.steps ?? []).map((s) => [s.item, s.share] as const));
-			const playerHasBoots = rawBuild.some(id => playerItemIds.has(id) && getTier2Boots().has(id));
+			const playerHasBoots = [...playerItemIds].some((id) => getTier2Boots().has(id));
 			const bootsAdapted = (!playerHasBoots && enemyType)
-				? adaptBootsToEnemy(rawBuild, enemyType)
+				? adaptBootsToEnemy(rawBuild, enemyType, state.currentBuild.boots ?? {})
 				: rawBuild;
 
 			// Behind: bring a defensive item already in the build forward (can be switched off)
@@ -361,7 +374,7 @@ export class BestItem extends SingletonAction {
 				: { build: bootsAdapted, changed: false };
 			// Situational item against what the enemy team owns (can be switched off)
 			const situation = flagPref("situationalItems")
-				? planSituational(state.currentBuild, state.currentStyle, order.build, playerItemIds, enemies)
+				? planSituational(state.currentBuild, style, order.build, playerItemIds, enemies)
 				: null;
 			const build = situation ? situation.build : order.build;
 
@@ -379,11 +392,11 @@ export class BestItem extends SingletonAction {
 				logger.info(`Build decision: ${decision}`);
 			}
 
-			const styleLabel = state.currentStyle ? ` · ${state.currentStyle.toUpperCase()}` : "";
+			const styleLabel = style ? ` · ${style.toUpperCase()}` : "";
 
 			// ── Starting items: auto-transition to build once player buys (one-shot) ──
 			if (state.browseIndex === 0 && !state.autoTransitioned) {
-				const hasAnyItem = me.items.length > 0 && me.items.some(i => i.itemID !== 0);
+				const hasAnyItem = me.items.some((i) => itemLookups.costOf(i.itemID) > 0); // the free trinket is there from the start
 				if (hasAnyItem) {
 					state.browseIndex = -1;
 					state.autoTransitioned = true;
@@ -427,13 +440,14 @@ export class BestItem extends SingletonAction {
 				displayItemId = build[displayItemIdx];
 				displaySlotLabel = slotLabel(
 					`ITEM ${displayItemIdx + 1}/${build.length}`,
-					state.currentStyle,
+					style,
 					situation && displayItemId === situation.item ? NEED_TAG[situation.need] : order.changed ? "SAFE" : null,
 				);
 				isNextToBuy = false;
 			} else {
 				// ── Auto mode: find next item to buy ──
-				const nextIdx = this.findNextItemIndex(build, playerItemIds);
+				let nextIdx = this.findNextItemIndex(build, playerItemIds, waitsForBoots);
+				if (nextIdx === -1 && waitsForBoots) nextIdx = this.findNextItemIndex(build, playerItemIds, false);
 
 				if (nextIdx === -1) {
 					// Full build complete!
@@ -459,7 +473,7 @@ export class BestItem extends SingletonAction {
 				const share = order.changed ? undefined : planShare.get(displayItemId);
 				displaySlotLabel = slotLabel(
 					`NEXT ${nextIdx + 1}/${build.length}`,
-					state.currentStyle,
+					style,
 					situation && displayItemId === situation.item
 						? NEED_TAG[situation.need]
 						: order.changed ? "SAFE" : share !== undefined ? `${Math.round(share * 100)}%` : null,
@@ -469,15 +483,18 @@ export class BestItem extends SingletonAction {
 
 			// ── Get item info ──
 			const itemName = dataDragon.getItemName(displayItemId);
-			const itemCost = dataDragon.getItemCost(displayItemId);
+			const fullCost = dataDragon.getItemCost(displayItemId);
+			const progress = itemProgress(displayItemId, ownedCounts, playerGold, itemInfo);
+			// What is left to pay: owned components are deducted
+			const itemCost = progress.remaining;
 			const itemIcon = await getItemIcon(displayItemId);
 
 			const canAfford = playerGold >= itemCost;
 			const owned = isItemOwned(displayItemId, playerItemIds);
 
 			// Gold progress towards item (0-100%)
-			const goldProgress = itemCost > 0
-				? Math.min(100, Math.round((playerGold / itemCost) * 100))
+			const goldProgress = fullCost > 0
+				? Math.max(0, Math.min(100, Math.round(((fullCost - itemCost + playerGold) / fullCost) * 100)))
 				: 100;
 
 			// Component names — shown in browse mode instead of redundant cost info
@@ -495,11 +512,12 @@ export class BestItem extends SingletonAction {
 			} else if (isNextToBuy) {
 				// Can't afford the full item — recommend the best component
 				// purchasable right now (the real "what do I buy on this recall")
-				const comp = bestAffordableComponent(displayItemId, playerGold, playerItemIds);
+				const comp = progress.component;
 				if (comp) {
-					statusText = `Now: ${truncate(comp.name, 11)} ${formatGold(comp.cost)}g`;
+					const compName = dataDragon.getItemName(comp.id);
+					statusText = `Now: ${truncate(compName, 11)} ${formatGold(comp.cost)}g`;
 					barColor = "#3498DB";
-					componentStr = `Now: ${truncate(comp.name, 14)}`;
+					componentStr = `Now: ${truncate(compName, 14)}`;
 				} else {
 					const needed = itemCost - playerGold;
 					statusText = `Need ${formatGold(needed)}g`;
@@ -531,8 +549,9 @@ export class BestItem extends SingletonAction {
 		}
 	}
 
-	private findNextItemIndex(build: number[], playerItemIds: Set<number>): number {
+	private findNextItemIndex(build: number[], playerItemIds: Set<number>, skipBoots: boolean): number {
 		for (let i = 0; i < build.length; i++) {
+			if (skipBoots && dataDragon.isBootsItem(build[i])) continue;
 			if (!isItemOwned(build[i], playerItemIds)) return i;
 		}
 		return -1;
@@ -561,48 +580,20 @@ function detectEnemyDamageType(enemies: GamePlayer[]): "ap" | "ad" | null {
 	return null;
 }
 
-/**
- * Find the most expensive component of the target item (recursively) that
- * the player can afford right now and doesn't already own.
- *
- * This is the real "what do I buy on this recall" answer when the full
- * item is out of gold reach — buying the biggest component is almost
- * always gold-efficient (stats now + build path progress).
- */
-function bestAffordableComponent(
-	itemId: number,
-	gold: number,
-	playerItemIds: Set<number>,
-): { id: number; name: string; cost: number } | null {
-	const visited = new Set<number>();
-	let best: { id: number; name: string; cost: number } | null = null;
+/** Magical Footwear rune */
+const MAGICAL_FOOTWEAR = 8304;
+/** Under this share of the champion's games, boots are not a choice they make (Steelcaps on Jinx: 0.7%). */
+const MIN_BOOTS_SHARE = 0.05;
 
-	const walk = (id: number): void => {
-		if (visited.has(id)) return;
-		visited.add(id);
-		const item = dataDragon.getItem(String(id));
-		if (!item) return;
-		for (const compIdStr of item.from ?? []) {
-			const compId = Number(compIdStr);
-			if (isNaN(compId)) continue;
-			const comp = dataDragon.getItem(compIdStr);
-			if (!comp) continue;
-			if (
-				!playerItemIds.has(compId) &&
-				comp.gold.purchasable &&
-				comp.gold.total > 0 &&
-				comp.gold.total <= gold &&
-				(!best || comp.gold.total > best.cost)
-			) {
-				best = { id: compId, name: comp.name, cost: comp.gold.total };
-			}
-			walk(compId);
-		}
-	};
-
-	walk(itemId);
-	return best;
-}
+const itemInfo: ItemInfoOf = (id) => {
+	const item = dataDragon.getItem(String(id));
+	return item && {
+		from: (item.from ?? []).map(Number),
+		combine: item.gold.base,
+		total: item.gold.total,
+		purchasable: item.gold.purchasable,
+	} || null;
+};
 
 /**
  * Dial title: "NEXT 3/6·AP·63%". The title row fits about 18 characters, so the
@@ -671,52 +662,14 @@ function planSituational(
 }
 
 /** Swap the boots slot to counter the enemy's dominant damage type. */
-function adaptBootsToEnemy(fullBuild: number[], enemyType: "ap" | "ad"): number[] {
+function adaptBootsToEnemy(fullBuild: number[], enemyType: "ap" | "ad", played: Record<string, number>): number[] {
 	const defBoots = dataDragon.getDefensiveBootsId(enemyType === "ap" ? "ap" : "ad");
-	if (!defBoots) return fullBuild;
+	if (!defBoots || (played[defBoots] ?? 0) < MIN_BOOTS_SHARE) return fullBuild;
 	const adapted = [...fullBuild];
 	const bootsIdx = adapted.findIndex(id => getTier2Boots().has(id));
 	if (bootsIdx === -1) return adapted;
 	adapted[bootsIdx] = defBoots;
 	return adapted;
-}
-
-/**
- * Infer AP/AD build style from the player's current items and rune trees.
- *
- * Items take priority: count DDragon "SpellDamage" tags (AP) vs "Damage" tags (AD).
- * Falls back to rune tree IDs when items don't give a clear signal
- * (8200=Sorcery→AP, 8000=Precision/8400=Resolve→AD, Domination uses secondary tree).
- */
-function detectBuildStyle(
-	playerItems: { itemID: number }[],
-	primaryTreeId: number,
-	secondaryTreeId: number,
-): "ap" | "ad" | null {
-	let ap = 0, ad = 0;
-	for (const item of playerItems) {
-		const tags = dataDragon.getItem(String(item.itemID))?.tags ?? [];
-		if (tags.includes("SpellDamage")) ap++;
-		if (tags.includes("Damage")) ad++;
-	}
-	if (ap > ad) return "ap";
-	if (ad > ap) return "ad";
-
-	// Item signal inconclusive — use rune trees
-	const SORCERY = 8200, PRECISION = 8000, RESOLVE = 8400, DOMINATION = 8100;
-	if (primaryTreeId === SORCERY) return "ap";
-	if (primaryTreeId === PRECISION || primaryTreeId === RESOLVE) return "ad";
-	// Domination primary: use secondary tree as tiebreaker
-	// Resolve secondary is almost always AD (e.g. Shaco HoB + Bone Plating)
-	if (primaryTreeId === DOMINATION) {
-		if (secondaryTreeId === SORCERY) return "ap";
-		if (secondaryTreeId === PRECISION || secondaryTreeId === RESOLVE) return "ad";
-	}
-	// Any other primary (Inspiration, etc.): use secondary tree
-	if (secondaryTreeId === SORCERY) return "ap";
-	if (secondaryTreeId === PRECISION || secondaryTreeId === RESOLVE) return "ad";
-
-	return null;
 }
 
 function isItemOwned(itemId: number, playerItemIds: Set<number>): boolean {

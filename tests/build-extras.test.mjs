@@ -11,6 +11,8 @@ const { parseBuildFull, orderOf, buildExtras } = await loadTs("src/services/buil
 const yorick = {
   skillOrder: [["QWE", 51.9, 9.8, 11979], ["QEW", 51.1, 84, 102839], ["WEQ", 48.7, 0.1, 117]],
   skill15: [[132114131343322, 53.5, 56.7, 59035], [132114121242233, 52.7, 2.6, 2715]],
+  startSet: [["1120_2003", 51.64, 27.23, 33653], ["1054_2003_2003", 50.95, 50.15, 61980]],
+  boots: [[3047, 50.89, 54.4, 6000, 13], [3111, 52.34, 23.16, 2000, 15], [1001, 40, 4, 9000, 8], [9999, 43, 1, 9000, 0], [2422, 48, 1, 9000, 0]],
   spells: [["4_14", 52.44, 30.65, 37859], ["4_12", 50.16, 51.58, 63714], ["4_11", 50, 0.1, 300]],
 };
 
@@ -40,7 +42,7 @@ test("Smite belongs to the jungle and only there", () => {
 });
 
 test("unusable payloads give nothing rather than something wrong", () => {
-  assert.deepEqual(parseBuildFull({}, "top"), { skills: [], spells: null });
+  assert.deepEqual(parseBuildFull({}, "top"), { skills: [], spells: null, start: [], boots: {} });
   assert.deepEqual(parseBuildFull({ skillOrder: [["QQE", 50, 90, 9000]], skill15: yorick.skill15 }, "top").skills, []);
   assert.deepEqual(parseBuildFull({ skillOrder: [["QEW", 50, 90, 50]], skill15: yorick.skill15 }, "top").skills, [], "too few games");
 });
@@ -54,4 +56,13 @@ test("two actions asking at once share one request, then the cache", async () =>
   assert.equal(a.skills[0].order, b.skills[0].order);
   globalThis.__fetch = async () => ({ status: 4044 });
   assert.equal(await buildExtras.get("nobody", "top"), null);
+});
+
+test("starting items are the most played ones, with both potions", () => {
+  assert.deepEqual(parseBuildFull(yorick, "top").start, [1054, 2003, 2003]);
+  assert.deepEqual(parseBuildFull({ startSet: [["1055", 50, 1, 20]] }, "top").start, [], "too few games");
+});
+
+test("boots shares only count finished boots", () => {
+  assert.deepEqual(parseBuildFull(yorick, "top").boots, { 3047: 0.75, 3111: 0.25 });
 });

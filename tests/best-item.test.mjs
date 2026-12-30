@@ -1,0 +1,86 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { loadTs, fixture } from "./helpers/load.mjs";
+import { STREAMDECK, dataDragonStub, itemId } from "./helpers/stubs.mjs";
+
+// The whole action, polled on simulated games: what the dial really shows.
+globalThis.__sd = { store: {}, writes: [], listener: null, logs: [] };
+const items = fixture("items.json").items;
+const { compactPaths } = await loadTs("src/services/item-paths.ts");
+const boots = (id) => !!items[id]?.tags.includes("Boots") && items[id].gold.purchasable;
+const paths = compactPaths(fixture("itemsets.json")["jinx-bottom"], boots);
+const STEELCAPS = itemId("Plated Steelcaps"), GREAVES = itemId("Berserker's Greaves");
+const FIXED = [itemId("Infinity Edge"), GREAVES, itemId("Bloodthirster"), itemId("Lord Dominik's Regards"), itemId("Guardian Angel"), itemId("Mortal Reminder")];
+
+const SDK = `${STREAMDECK}
+export const action = () => (c) => c;
+export class SingletonAction { get actions() { return globalThis.__actions; } }`;
+const { BestItem } = await loadTs("src/actions/best-item.ts", {
+  "@elgato/streamdeck": SDK,
+  "data-dragon": dataDragonStub().replace("isReady:", `getDefensiveBootsId: (t) => t === "ad" ? ${STEELCAPS} : ${itemId("Mercury's Treads")}, getItemComponents: () => [], isReady:`),
+  "game-client": "export const gameClient = { getAllData: async () => globalThis.__game, findMe: (d) => d.allPlayers[0] };",
+  "game-mode": "export const gameMode = { isARAM: () => false };",
+  "item-builds": `export class ItemBuilds { static toLolalyticsLane() { return "bottom"; } static toAlias(n) { return n.toLowerCase(); } }
+export const itemBuilds = { getBuild: async (...a) => { globalThis.__asked = a; return globalThis.__build; } };`,
+  "lol-icons": "export const getItemIcon = async () => null; export const prefetchItemIcons = () => {};",
+  prefs: "export const flagPref = (k) => (globalThis.__flags ?? {})[k] ?? true;",
+  "champion-stats": `export const championStats = {}; export const getDamageType = () => "mixed";`,
+});
+
+const player = (championName, team, owned = [], o = {}) => ({
+  championName, team, position: "BOTTOM", level: 10, isDead: false,
+  items: owned.map((id) => ({ itemID: id, count: 1, price: 0 })),
+  scores: { kills: 0, deaths: 0, assists: 0, creepScore: 0, ...o },
+});
+/** Poll once on a game and return the dial content. */
+async function show({ mine = [], gold = 0, enemies = [], runes = [], bootsShare = { [GREAVES]: 0.9, [STEELCAPS]: 0.1 }, style = "ad" }) {
+  const shown = {};
+  globalThis.__actions = [{ id: "d", isDial: () => true, isKey: () => false, setFeedback: async (f) => Object.assign(shown, f) }];
+  globalThis.__build = { startingItems: [itemId("Doran's Blade")], fullBuild: FIXED, paths, style, boots: bootsShare };
+  globalThis.__game = {
+    allPlayers: [player("Jinx", "ORDER", mine), ...enemies],
+    activePlayer: { currentGold: gold, fullRunes: { generalRunes: runes.map((id) => ({ id })), primaryRuneTree: { id: 8000 }, secondaryRuneTree: { id: 8300 } } },
+    gameData: { gameTime: 900 }, events: { Events: [] },
+  };
+  await new BestItem().updateAll();
+  return shown;
+}
+const cost = (id) => items[id].gold.total;
+const DORAN = itemId("Doran's Blade");
+const first = (await show({ mine: [DORAN] })).item_name;
+const firstId = Number(Object.keys(items).find((id) => items[id].name === first));
+
+test("the starting items show until something is bought, the free trinket does not count", async () => {
+  assert.match((await show({})).title, /^STARTING/);
+  assert.match((await show({ mine: [3340] })).title, /^STARTING/);
+  assert.match((await show({ mine: [DORAN] })).title, /^NEXT/);
+});
+
+test("the style guessed from the runes is passed on as a guess", async () => {
+  await show({ mine: [DORAN] });
+  assert.deepEqual(globalThis.__asked.slice(2), ["ad", true]);
+  await show({ mine: [firstId] });
+  assert.deepEqual(globalThis.__asked.slice(2), ["ad", false]);
+});
+
+test("BUY NOW comes as soon as the full price is there, not before", async () => {
+  assert.equal((await show({ mine: [DORAN], gold: cost(firstId) })).status_text, "BUY NOW!");
+  assert.notEqual((await show({ mine: [DORAN], gold: cost(firstId) - 1 })).status_text, "BUY NOW!");
+});
+
+const adTeam = Array.from({ length: 4 }, () => player("Zed", "CHAOS", [itemId("Infinity Edge")]));
+/** Everything owned but the boots: the boots are what is shown next. */
+const allButBoots = FIXED.filter((id) => id !== GREAVES);
+
+test("defensive boots only for champions who really buy them", async () => {
+  const usual = await show({ mine: allButBoots.slice(0, 4), enemies: adTeam, bootsShare: { [GREAVES]: 0.99, [STEELCAPS]: 0.007 } });
+  const adapted = await show({ mine: allButBoots.slice(0, 4), enemies: adTeam });
+  assert.equal(usual.item_name, "Berserker's Greav…");
+  assert.equal(adapted.item_name, "Plated Steelcaps");
+});
+
+test("Magical Footwear: no boots proposed while waiting for the free ones", async () => {
+  const mine = allButBoots.slice(0, 4);
+  assert.equal((await show({ mine })).item_name, "Berserker's Greav…");
+  assert.notEqual((await show({ mine, runes: [8304] })).item_name, "Berserker's Greav…");
+});

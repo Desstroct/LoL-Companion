@@ -83,3 +83,24 @@ test("boots are never duplicated when the data already holds two kinds", () => {
   const build = new ItemBuilds().extractBuild(doubled, undefined, "bottom");
   assert.equal(build.fullBuild.filter(isBoots).length, 1);
 });
+
+const withExtras = (key, extra) => async (url) => url.includes("ep=build-full")
+  ? { startSet: [["1054_2003", 51, 50, 9000]], ...extra }
+  : { itemSets: sets[key] };
+
+test("getBuild uses the real starting items and the champion's usual boots", async () => {
+  const usual = 3111;
+  globalThis.__fetch = withExtras("jinx-bottom", { boots: [[usual, 50, 90, 9000], [3006, 60, 10, 1000]] });
+  const b = await new ItemBuilds().getBuild("jinx", "bottom");
+  assert.deepEqual(b.startingItems, [1054, 2003]);
+  assert.deepEqual(b.fullBuild.filter(isBoots), [usual]);
+  assert.equal(b.fullBuild.length, 6);
+  assert.equal(b.boots[usual], 0.9);
+});
+
+test("a style the champion does not play is refused, whatever suggested it", async () => {
+  globalThis.__fetch = withExtras("ahri-middle", {});
+  const ib = new ItemBuilds();
+  assert.equal((await ib.getBuild("ahri", "middle", "ad", true)).style, null, "AD Ahri from her runes");
+  assert.equal((await ib.getBuild("ahri", "middle", "ap", true)).style, "ap");
+});
