@@ -20,6 +20,8 @@ import { gameMode } from "../services/game-mode";
 import { dataDragon } from "../services/data-dragon";
 import { championStats, ChampionStats } from "../services/champion-stats";
 import { getChampionIcon, prefetchChampionIcons } from "../services/lol-icons";
+import { teamEffects, guessLanes } from "../services/team-effects";
+import { playedInLane } from "../services/draft-scoring";
 import { findEnemyLaner, getUnavailableAliases } from "../services/champ-select-utils";
 import { playerProfile } from "../services/player-profile";
 import { getPref, setPref } from "../services/prefs";
@@ -33,7 +35,7 @@ interface PickEntry {
 	score: number;
 	details: string;
 	comfort?: boolean;
-	/** Parts of `score`: matchup win rate, ally synergy bonus, personal bonus */
+	/** Parts of `score`: matchup win rate, team effect (allies and other enemies), personal bonus */
 	counter: number;
 	synergy: number;
 	personal: number;
@@ -41,7 +43,7 @@ interface PickEntry {
 
 /**
  * How the suggestions are ranked (hold the key or the dial push to cycle):
- *   mix     — the full score: matchup + synergy + your own results (default)
+ *   mix     — the full score: matchup + team effect + your own results (default)
  *   counter — the raw matchup win rate only, as the meta sees it
  *   comfort — champions you actually play first, then the rest
  */
@@ -80,7 +82,7 @@ type SmartPickSettings = {
 /**
  * Smart Pick action — suggests the best champion to play considering:
  *   1. Counter strength vs your specific lane opponent
- *   2. Synergy with your allies
+ *   2. Measured effect of your allies and of the other enemies
  *
  * If the lane opponent isn't identified yet, falls back to scoring
  * against all locked enemies. Picks refresh automatically as allies
@@ -474,14 +476,23 @@ export class SmartPick extends SingletonAction<SmartPickSettings> {
 	): Promise<void> {
 		const roleLabel = role.toUpperCase();
 
-		// Ally keys for synergy scoring — update as more allies lock in
-		const allyChampionKeys = session.myTeam
-			.filter((p) => p.championId > 0 && p.cellId !== session.localPlayerCellId)
-			.map((p) => String(p.championId));
-
 		// Score against the lane opponent when one is identified, else rank the lane's best champions.
 		// Averaging over every locked enemy instead rested on matchups with 1-30 games (Lulu top...).
-		const enemyResult = findEnemyLaner(session, role, await championStats.getLaneShares());
+		const shares = await championStats.getLaneShares();
+		const enemyResult = findEnemyLaner(session, role, shares);
+		// Everybody else already picked, for the team part of the score
+		const others = (players: typeof session.myTeam, skip?: number) => guessLanes(
+			players
+				.filter((p) => p.championId > 0 && p.cellId !== skip)
+				.map((p) => ({
+					key: String(p.championId),
+					lane: p.assignedPosition ? ChampionStats.toLolalyticsLane(p.assignedPosition) : undefined,
+				})),
+			lane,
+			shares,
+		);
+		const allies = others(session.myTeam, session.localPlayerCellId);
+		const enemies = others(session.theirTeam, enemyResult?.player.cellId);
 		const enemyAliases = enemyResult ? [enemyResult.alias] : [];
 		const titleFor = (isBlind: boolean): string => `${isBlind ? "Blind" : "Smart"} · ${roleLabel}`;
 		let blind = !enemyResult;
@@ -490,7 +501,7 @@ export class SmartPick extends SingletonAction<SmartPickSettings> {
 		// Personal data (mastery + recent WR) — triggers background refresh when stale
 		const personalBonuses = playerProfile.getBonusMap();
 
-		const hash = `${blind ? `blind:${lane}` : "smart"}:${enemyAliases.join(",")}:${allyChampionKeys.sort().join(",")}:p${playerProfile.getVersion()}`;
+		const hash = `${blind ? `blind:${lane}` : "smart"}:${enemyAliases.join(",")}:${[...enemies, ...allies].map((p) => `${p.key}${p.lane}`).join(",")}:p${playerProfile.getVersion()}`;
 		if (hash === state.lastHash) {
 			if (a.isDial()) await this.renderDialPick(a, state);
 			return;
@@ -509,24 +520,36 @@ export class SmartPick extends SingletonAction<SmartPickSettings> {
 
 		try {
 			// Combined score: counter WR vs enemy(ies) (or the lane's tier list win rate when blind)
-			// + ally synergy + personal bonus
-			const allies = allyChampionKeys.length > 0 ? allyChampionKeys : undefined;
+			// + personal bonus; the team part is added below
 			const personal = personalBonuses.size > 0 ? personalBonuses : undefined;
 			const unavailable = getUnavailableAliases(session);
-			let picks = blind
-				? []
-				: (await championStats.getBestOverallPick(enemyAliases, lane, allies, personal)).filter((p) => !unavailable.has(p.alias));
+			const usable = (list: Awaited<ReturnType<typeof championStats.getBlindPicks>>) => playedInLane(
+				list.filter((p) => !unavailable.has(p.alias)),
+				lane,
+				shares,
+				(p) => dataDragon.getChampionByName(p.name)?.key,
+			);
+			let picks = blind ? [] : usable(await championStats.getBestOverallPick(enemyAliases, lane, personal));
 			// Too few known matchups to fill the display: the lane tier list says more
 			if (picks.length < 3) {
 				blind = true;
 				titleStr = titleFor(true);
-				picks = (await championStats.getBlindPicks(lane, allies, personal)).filter((p) => !unavailable.has(p.alias));
+				picks = usable(await championStats.getBlindPicks(lane, personal));
 			}
 
-			state.basePicks = picks;
-			state.lastPicks = applyMode(picks, state.mode);
 			state.lastInfo = titleStr;
 			state.lastHash = hash;
+			if (picks.length > 0 && enemies.length + allies.length > 0) {
+				// The first time this takes a few seconds: show the lane ranking meanwhile
+				state.basePicks = picks;
+				state.lastPicks = applyMode(picks, state.mode);
+				state.viewIndex = 0;
+				await this.renderCurrent(a, state);
+				picks = await teamEffects.refine(picks, lane, enemies, allies);
+				if (state.lastHash !== hash) return; // the draft moved on meanwhile
+			}
+			state.basePicks = picks;
+			state.lastPicks = applyMode(picks, state.mode);
 			logger.info(`${blind ? "Blind" : "Matchup"} picks for ${lane}: ${picks.length} (top ${picks.slice(0, 3).map((p) => `${p.name} ${p.score}`).join(", ")})`);
 			prefetchChampionIcons(picks.slice(0, 9).map((p) => p.alias));
 

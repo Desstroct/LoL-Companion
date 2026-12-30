@@ -69,6 +69,7 @@ import { dataDragon } from "./services/data-dragon";
 import { championStats } from "./services/champion-stats";
 import { itemBuilds } from "./services/item-builds";
 import { runeData } from "./services/rune-data";
+import { teamEffects } from "./services/team-effects";
 import { buildExtras } from "./services/build-extras";
 import { playerProfile } from "./services/player-profile";
 import { loadPrefs } from "./services/prefs";
@@ -95,6 +96,7 @@ async function flushCaches() {
 			itemBuilds.flushCache(),
 			runeData.flushCache(),
 			buildExtras.flushCache(),
+			teamEffects.flushCache(),
 			playerProfile.flushCache(),
 		]);
 	} catch { /* swallow */ }

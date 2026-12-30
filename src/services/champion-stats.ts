@@ -17,17 +17,6 @@ const logger = streamDeck.logger.createScope("ChampionStats");
  * - n: number of games in matchup
  * - allWr: overall win rate of the counter champion
  */
-// ── Synergy scoring constants ──
-// These control how much each factor contributes to the synergy bonus (±5 max).
-const SYNERGY_DAMAGE_BALANCE_BONUS = 2.5;    // Bonus when team needs AP/AD balance
-const SYNERGY_BALANCED_TEAM_BONUS = 0.5;     // Small bonus when team damage is balanced
-const SYNERGY_TANK_BONUS = 1.5;              // Bonus for tank when team has none
-const SYNERGY_OFFTANK_BONUS = 1.0;           // Bonus for tanky non-tank when team has none
-const SYNERGY_ROLE_STACK_PENALTY = -1.0;     // Penalty for stacking same role tag
-const SYNERGY_MAX_BONUS = 5;                 // Maximum absolute synergy bonus
-const SYNERGY_TANKY_DEFENSE_THRESHOLD = 7;   // Candidate is tanky if defense >= this
-const SYNERGY_ROLE_STACK_LIMIT = 2;          // Penalty triggers at this many same-tag allies
-
 /** AP champion tags — champions with these as primary tag deal mostly magic damage */
 const AP_TAGS = new Set(["Mage"]);
 /** AD champion tags — champions with these as primary tag deal mostly physical damage */
@@ -150,22 +139,19 @@ export class ChampionStats {
 	}
 
 	/**
-	 * Get the best overall pick considering multiple enemy champions AND ally synergy.
+	 * Get the best overall pick against one or more enemy champions.
 	 * Scores each potential pick by:
 	 *   - Counter score: average inverted WR against all enemy champions
-	 *   - Synergy bonus: team composition balance (damage type, role diversity), ±5
 	 *   - Personal bonus: player's mastery + recent WR on the champion, ±3
 	 *     (champions absent from the map get UNKNOWN_CHAMPION_PENALTY)
 	 *
 	 * @param enemyAliases - Lolalytics aliases of enemy champions
-	 * @param allyChampionKeys - Data Dragon keys (numeric IDs) of ally champions
 	 * @param lane - Lolalytics lane string
 	 * @param personalBonuses - Map of DDragon champion key → PersonalBonus (from playerProfile)
 	 */
 	async getBestOverallPick(
 		enemyAliases: string[],
 		lane: string,
-		allyChampionKeys?: string[],
 		personalBonuses?: Map<string, { bonus: number; comfort: boolean }>,
 		tier = "emerald_plus",
 	): Promise<PickResult[]> {
@@ -196,33 +182,24 @@ export class ChampionStats {
 			}
 		}
 
-		// Build ally team profile for synergy scoring
-		const allyProfile = allyChampionKeys?.length
-			? this.buildTeamProfile(allyChampionKeys)
-			: null;
-
-		// Score = counter score + synergy bonus (±5) + personal bonus (±3)
+		// Score = counter score + personal bonus (±3); team-effects.ts adds the team part
 		return [...allMatchups.entries()]
 			.filter(([_, v]) => v.count >= 1) // Must have data vs at least one enemy
-			.map(([alias, v]) => this.scoreCandidate(alias, v.name, v.totalWr / v.count, allyProfile, personalBonuses))
+			.map(([alias, v]) => this.scoreCandidate(alias, v.name, v.totalWr / v.count, personalBonuses))
 			.sort((a, b) => b.score - a.score);
 	}
 
 	/**
-	 * Score one candidate: counter score + ally synergy bonus (±5) + personal bonus (±3).
+	 * Score one candidate: counter score + personal bonus (±3). The team part starts at 0.
 	 * `counterLabel` names the first part in the details ("ctr" against an enemy, "tier" for a blind pick).
 	 */
 	private scoreCandidate(
 		alias: string,
 		name: string,
 		counterScore: number,
-		allyProfile: TeamProfile | null,
 		personalBonuses: Map<string, { bonus: number; comfort: boolean }> | undefined,
 		counterLabel = "ctr",
 	): PickResult {
-		// The matchup / tier part is a measured win rate; synergy and personal are rules of thumb the user can weigh
-		const synergyBonus = allyProfile ? +(this.computeSynergyBonus(alias, allyProfile) * numPref("synergyWeight")).toFixed(2) : 0;
-
 		// Personal bonus: mastery + recent personal WR on this champion
 		let personalBonus = 0;
 		let comfort = false;
@@ -237,10 +214,9 @@ export class ChampionStats {
 			}
 		}
 
-		const finalScore = counterScore + synergyBonus + personalBonus;
+		const finalScore = counterScore + personalBonus;
 
 		const parts = [`${counterLabel} ${counterScore.toFixed(1)}%`];
-		if (allyProfile) parts.push(`syn ${synergyBonus >= 0 ? "+" : ""}${synergyBonus.toFixed(1)}`);
 		if (personalBonuses && personalBonuses.size > 0) parts.push(`you ${personalBonus >= 0 ? "+" : ""}${personalBonus.toFixed(1)}`);
 
 		return {
@@ -251,7 +227,7 @@ export class ChampionStats {
 			comfort,
 			// The three parts of `score`, kept apart so a view can rank on one of them
 			counter: +counterScore.toFixed(2),
-			synergy: synergyBonus,
+			synergy: 0,
 			personal: personalBonus,
 		};
 	}
@@ -338,20 +314,18 @@ export class ChampionStats {
 
 	/**
 	 * Picks for a lane when no enemy is known yet (you pick early): the lane's champions ranked by win
-	 * rate (at least 5000 games), plus the same synergy and personal parts as a matchup pick. The tier
+	 * rate (at least 5000 games), plus the same personal part as a matchup pick. The tier
 	 * list order predicted the next patch (53.9% vs 51.7% for the average champion in every lane).
 	 */
 	async getBlindPicks(
 		lane: string,
-		allyChampionKeys?: string[],
 		personalBonuses?: Map<string, { bonus: number; comfort: boolean }>,
 		tier = "emerald_plus",
 	): Promise<PickResult[]> {
 		const rows = eligibleBlind(await this.getLanePicks(lane, tier))
 			.filter((r) => !r.defaultLane || this.isViableInLane(r.defaultLane, r.alias, lane));
-		const allyProfile = allyChampionKeys?.length ? this.buildTeamProfile(allyChampionKeys) : null;
 		return rows
-			.map((r) => this.scoreCandidate(r.alias, r.name, r.wr, allyProfile, personalBonuses, "tier"))
+			.map((r) => this.scoreCandidate(r.alias, r.name, r.wr, personalBonuses, "tier"))
 			.sort((a, b) => b.score - a.score);
 	}
 
@@ -359,14 +333,7 @@ export class ChampionStats {
 	 * Public team composition analysis (used by Comp Check).
 	 * Keys are DDragon numeric champion keys ("266").
 	 */
-	analyzeComp(championKeys: string[]): TeamProfile {
-		return this.buildTeamProfile(championKeys);
-	}
-
-	/**
-	 * Build a team profile from ally champion keys for synergy analysis.
-	 */
-	private buildTeamProfile(allyKeys: string[]): TeamProfile {
+	analyzeComp(allyKeys: string[]): TeamProfile {
 		let totalDefense = 0;
 		let count = 0;
 		let apCount = 0;
@@ -397,54 +364,6 @@ export class ChampionStats {
 			hasEngage: tags.includes("Tank") || tags.includes("Support"),
 			count,
 		};
-	}
-
-	/**
-	 * Compute a synergy bonus (±5 points) for a candidate champion based on team composition.
-	 *
-	 * Factors:
-	 * - Damage balance: if team is mostly AD, AP picks get bonus (and vice versa)
-	 * - Tank presence: if team lacks tanks, tanky picks get bonus
-	 * - Role diversity: avoid stacking the same tags
-	 */
-	private computeSynergyBonus(candidateAlias: string, profile: TeamProfile): number {
-		if (!candidateAlias) return 0;
-		const candidateChamp = dataDragon.getChampionByName(candidateAlias);
-		if (!candidateChamp || profile.count === 0) return 0;
-
-		let bonus = 0;
-		const candidateDmg = getDamageType(candidateChamp);
-
-		// 1. Damage balance: team AP/AD ratio vs candidate damage type
-		const teamIsAdHeavy = profile.adCount >= 2 && profile.apCount === 0;
-		const teamIsApHeavy = profile.apCount >= 2 && profile.adCount === 0;
-		const teamIsBalanced = !teamIsAdHeavy && !teamIsApHeavy;
-
-		if (teamIsAdHeavy && candidateDmg === "ap") {
-			bonus += SYNERGY_DAMAGE_BALANCE_BONUS; // Team needs AP
-		} else if (teamIsApHeavy && candidateDmg === "ad") {
-			bonus += SYNERGY_DAMAGE_BALANCE_BONUS; // Team needs AD
-		} else if (teamIsBalanced) {
-			bonus += SYNERGY_BALANCED_TEAM_BONUS; // Balanced team
-		}
-
-		// 2. Tank/frontline presence
-		if (!profile.hasTank && candidateChamp.tags.includes("Tank")) {
-			bonus += SYNERGY_TANK_BONUS;
-		} else if (!profile.hasTank && candidateChamp.info.defense >= SYNERGY_TANKY_DEFENSE_THRESHOLD) {
-			bonus += SYNERGY_OFFTANK_BONUS;
-		}
-
-		// 3. Role diversity penalty: if candidate shares primary tag with too many allies
-		if (candidateChamp.tags && candidateChamp.tags.length > 0) {
-			const primaryTag = candidateChamp.tags[0];
-			const tagCount = profile.tags.filter((t) => t === primaryTag).length;
-			if (tagCount >= SYNERGY_ROLE_STACK_LIMIT) {
-				bonus += SYNERGY_ROLE_STACK_PENALTY;
-			}
-		}
-
-		return Math.max(-SYNERGY_MAX_BONUS, Math.min(SYNERGY_MAX_BONUS, bonus));
 	}
 
 	/**

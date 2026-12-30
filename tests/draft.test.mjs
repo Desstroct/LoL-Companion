@@ -73,7 +73,6 @@ globalThis.__fetch = async (url) => {
   return null;
 };
 const cs = new stats.ChampionStats();
-const allies = [champKey("Lee Sin"), champKey("Jinx")];
 const personal = new Map([[champKey("Ahri"), { bonus: 3, comfort: true }]]);
 
 test("ban threats come from the matchup data, ranked by impact", async () => {
@@ -82,37 +81,37 @@ test("ban threats come from the matchup data, ranked by impact", async () => {
   assert.ok(bans.slice(0, 3).every((t) => t.share >= 1));
 });
 
-test("a pick score is counter + synergy + personal, with a penalty for never-played champions", async () => {
+test("a pick score is counter + personal (the team part comes later), with a penalty for never-played champions", async () => {
   globalThis.__w = {};
-  const picks = await cs.getBestOverallPick(["darius"], "top", allies, personal);
+  const picks = await cs.getBestOverallPick(["darius"], "top", personal);
   assert.ok(picks.length > 10);
   assert.ok(picks.every((p, i) => i === 0 || picks[i - 1].score >= p.score));
   assert.ok(picks.every((p) => Math.abs(p.score - (p.counter + p.synergy + p.personal)) < 0.011));
   assert.ok(picks.filter((p) => p.name !== "Ahri").every((p) => p.personal === -1));
 });
 
-test("blind picks rank the lane tier list with the same synergy and personal parts", async () => {
+test("blind picks rank the lane tier list with the same personal part", async () => {
   globalThis.__w = {};
-  const blind = await cs.getBlindPicks("middle", allies, personal);
+  const blind = await cs.getBlindPicks("middle", personal);
   assert.ok(blind.length >= 15);
   assert.ok(blind.every((p, i) => i === 0 || blind[i - 1].score >= p.score));
   assert.ok(blind.every((p) => p.details.startsWith("tier ") && Math.abs(p.score - (p.counter + p.synergy + p.personal)) < 0.011));
   const ahri = blind.find((p) => p.name === "Ahri");
   if (ahri) assert.ok(blind.findIndex((p) => p.name === "Ahri") <= [...blind].sort((a, b) => b.counter - a.counter).findIndex((p) => p.name === "Ahri"), "mastery lifts Ahri");
   const calls = (globalThis.__fetchCalls ?? []).length;
-  await cs.getBlindPicks("middle", allies, personal);
+  await cs.getBlindPicks("middle", personal);
   assert.equal((globalThis.__fetchCalls ?? []).length, calls, "the second call comes from the cache");
 });
 
-test("the weights scale the two unmeasured parts and never touch the measured one", async () => {
-  const run = async (w) => { globalThis.__w = w; return cs.getBestOverallPick(["darius"], "top", allies, personal); };
-  const w1 = await run({ synergyWeight: 1, personalWeight: 1 });
-  const w0 = await run({ synergyWeight: 0, personalWeight: 0 });
-  const w2 = await run({ synergyWeight: 2, personalWeight: 2 });
+test("the personal weight never touches the measured part", async () => {
+  const run = async (w) => { globalThis.__w = w; return cs.getBestOverallPick(["darius"], "top", personal); };
+  const w1 = await run({ personalWeight: 1 });
+  const w0 = await run({ personalWeight: 0 });
+  const w2 = await run({ personalWeight: 2 });
   globalThis.__w = {};
   const by = (r) => new Map(r.map((p) => [p.name, p]));
   const [m1, m0, m2] = [by(w1), by(w0), by(w2)];
   assert.ok(w0.every((p) => p.synergy === 0 && p.personal === 0 && Math.abs(p.score - p.counter) < 0.011), "weight 0: the measured win rate alone");
-  assert.ok([...m1.keys()].every((n) => Math.abs(m2.get(n).synergy - 2 * m1.get(n).synergy) < 0.02 && Math.abs(m2.get(n).personal - 2 * m1.get(n).personal) < 0.02), "weight 2 doubles them");
+  assert.ok([...m1.keys()].every((n) => Math.abs(m2.get(n).personal - 2 * m1.get(n).personal) < 0.02), "weight 2 doubles it");
   assert.ok([...m1.keys()].every((n) => m0.get(n).counter === m1.get(n).counter && m2.get(n).counter === m1.get(n).counter), "the measured part never depends on the weights");
 });

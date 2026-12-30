@@ -18,6 +18,7 @@ test("the max order is read from a level sequence", () => {
   assert.equal(orderOf(132114131343322), "QEW");
   assert.equal(orderOf(132114121242233), "QWE");
   assert.equal(orderOf(312334323242211), "EWQ");
+  assert.equal(orderOf(312114131343322), "QEW", "E first at level 1 is not E max");
 });
 
 test("the most played order comes first, with its own win rate", () => {

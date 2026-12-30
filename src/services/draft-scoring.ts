@@ -120,6 +120,23 @@ export function laneShares(byLane: Record<string, LanePick[]>): LaneShares {
 	return out;
 }
 
+/** Under this share of their games in the lane, a champion's win rate there is that of a few specialists. */
+const MIN_PLAYED_SHARE = 0.2;
+
+/**
+ * Keep the picks really played in the lane, plus your own comfort picks. Without this, Syndra,
+ * Annie and Aurelion Sol topped the top lane list.
+ */
+export function playedInLane<T extends { comfort?: boolean }>(
+	picks: T[],
+	lane: string,
+	shares: LaneShares,
+	keyOf: (pick: T) => string | undefined,
+): T[] {
+	if (shares.size === 0) return picks;
+	return picks.filter((p) => p.comfort || (shares.get(keyOf(p) ?? "")?.[lane] ?? 0) >= MIN_PLAYED_SHARE);
+}
+
 /** Share of games under which a solo lane does not represent the champion. */
 const ARAM_MIN_SHARE = 0.1;
 

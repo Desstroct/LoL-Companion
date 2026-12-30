@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { loadTs } from "./helpers/load.mjs";
 import { STREAMDECK, dataDragonStub, champKey } from "./helpers/stubs.mjs";
 
-const { laneShares, aramLane } = await loadTs("src/services/draft-scoring.ts");
+const { laneShares, aramLane, playedInLane } = await loadTs("src/services/draft-scoring.ts");
 const CHAMPION_STATS = `export class ChampionStats {
   static toLolalytics(id) { return id.toLowerCase(); }
   static toLolalyticsLane(p) { return { utility: "support" }[p] ?? p; }
@@ -42,6 +42,14 @@ test("a revealed position wins, and tags still work without lane data", () => {
   assert.equal(findEnemyLaner(s, "top", shares).name, "Lulu");
   assert.equal(findEnemyLaner(session("Trundle"), "top").name, "Trundle");
   assert.equal(findEnemyLaner(session("Trundle"), "", shares), null);
+});
+
+test("picks: only champions really played in the lane, or your own comfort picks", () => {
+  const p = (name, comfort) => ({ name, comfort });
+  const kept = (picks, s = shares) => playedInLane(picks, "top", s, (x) => champKey(x.name)).map((x) => x.name);
+  assert.deepEqual(kept([p("Lux"), p("Trundle"), p("Shyvana"), p("Pantheon")]), ["Trundle", "Pantheon"]);
+  assert.deepEqual(kept([p("Lux", true)]), ["Lux"]);
+  assert.deepEqual(kept([p("Lux")], new Map()), ["Lux"], "no lane data: nothing is hidden");
 });
 
 test("ARAM uses a lane build rather than a support or jungle one", () => {

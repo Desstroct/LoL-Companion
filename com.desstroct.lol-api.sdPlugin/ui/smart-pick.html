@@ -31,13 +31,13 @@
     <hr class="lol-sep" />
 
     <div class="ctrl-section__title">Score weights</div>
-    <sdpi-item label="Ally synergy">
+    <sdpi-item label="Team fit">
         <sdpi-range setting="synergyWeight" global min="0" max="2" step="0.25" default="1" showlabels></sdpi-range>
     </sdpi-item>
     <sdpi-item label="Your results">
         <sdpi-range setting="personalWeight" global min="0" max="2" step="0.25" default="1" showlabels></sdpi-range>
     </sdpi-item>
-    <div class="hint">1 = default, 0 = off. The matchup (or tier list) part of a score is a measured win rate; these two are rules of thumb (team damage balance, your mastery and recent games), so you decide how much they count. The Counter mode ignores both.</div>
+    <div class="hint">1 = default, 0 = off. Team fit is measured: how the pick does with your allies and against the enemies of the other lanes. Your results (mastery and recent games) is a rule of thumb. The Counter mode ignores both.</div>
     <hr class="lol-sep" />
 
     <div class="ctrl-section">
@@ -70,7 +70,7 @@
         </div>
         <div class="ctrl-row">
             <span class="ctrl-row__key">Blind</span>
-            <span class="ctrl-row__val">Before any enemy is known: the lane's best champions by win rate (5000+ games) plus synergy and your own results. Title reads Blind</span>
+            <span class="ctrl-row__val">Before any enemy is known: the lane's best champions by win rate (5000+ games) plus team fit and your own results. Title reads Blind</span>
         </div>
     </div>
 
@@ -83,8 +83,8 @@
             <span class="ctrl-row__val">WR tier: S &ge; 54%, A &ge; 52%, B &ge; 50%</span>
         </div>
         <div class="ctrl-row">
-            <span class="ctrl-row__key">syn +X</span>
-            <span class="ctrl-row__val">Ally synergy bonus on top of counter WR</span>
+            <span class="ctrl-row__key">team +X</span>
+            <span class="ctrl-row__val">Measured effect of your allies and of the other enemies, in win rate points</span>
         </div>
     </div>
 
