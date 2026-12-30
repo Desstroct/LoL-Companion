@@ -16,7 +16,8 @@ import { lcuApi } from "../services/lcu-api";
 import { gameMode } from "../services/game-mode";
 import { gameClient } from "../services/game-client";
 import { dataDragon } from "../services/data-dragon";
-import { ChampionStats } from "../services/champion-stats";
+import { ChampionStats, championStats } from "../services/champion-stats";
+import { buildExtras } from "../services/build-extras";
 import { getSkillOrder } from "../services/skill-data";
 import { staleTag } from "../services/static-data";
 const logger = streamDeck.logger.createScope("SkillOrder");
@@ -30,6 +31,8 @@ interface SkillPriorityData {
 	pickRate: number;
 	games: number;
 	source: "most_common" | "highest_wr";
+	/** Comes from the static table (old patch), not from live data */
+	fromTable?: boolean;
 }
 
 interface SkillOrderData {
@@ -57,6 +60,7 @@ const DARK_BLUE = "#0A1428";
 
 interface SkillOrderState {
 	lastChampKey: string;
+	lastLane: string;
 	/** Skill max priority data (e.g., "QEW") */
 	priority: SkillPriorityData[];
 	/** Full 15-level skill order */
@@ -138,6 +142,7 @@ export class SkillOrder extends SingletonAction<SkillOrderSettings> {
 		if (!s) {
 			s = {
 				lastChampKey: "",
+				lastLane: "",
 				priority: [],
 				fullOrder: [],
 				selectedIndex: 0,
@@ -238,10 +243,17 @@ export class SkillOrder extends SingletonAction<SkillOrderSettings> {
 			const s = (await a.getSettings()) as SkillOrderSettings;
 			const state = this.getState(a.id);
 
-			if (champKey === state.lastChampKey && state.priority.length > 0) continue;
+			const alias = ChampionStats.toLolalytics(champ.id);
+			const lane = gameMode.isARAM()
+				? await championStats.getAramLane(alias)
+				: ChampionStats.toLolalyticsLane(
+						(s.role && s.role !== "auto" ? s.role : null) ?? me.assignedPosition ?? "top",
+				  );
+			if (champKey === state.lastChampKey && lane === state.lastLane && state.priority.length > 0) continue;
 
 			// New champion or first time
 			state.lastChampKey = champKey;
+			state.lastLane = lane;
 			state.selectedIndex = 0;
 			state.priority = [];
 			state.fullOrder = [];
@@ -259,13 +271,18 @@ export class SkillOrder extends SingletonAction<SkillOrderSettings> {
 				await a.setTitle(`${champ.name}\nLoading...`);
 			}
 
-			const lane = gameMode.isARAM()
-				? "aram"
-				: ChampionStats.toLolalyticsLane(
-						(s.role && s.role !== "auto" ? s.role : null) ?? me.assignedPosition ?? "top",
-				  );
+			// Current patch and lane first
+			const live = (await buildExtras.get(alias, lane))?.skills ?? [];
+			if (state.lastChampKey !== champKey || state.lastLane !== lane) continue; // changed meanwhile
+			if (live.length > 0) {
+				state.priority = live;
+				state.fullOrder = live;
+				logger.info(`Skill order for ${champ.name} ${lane}: ${live.map((o) => `${o.order} ${o.winRate}% (${o.games} games)`).join(", ")}`);
+				await this.renderAction(a, state);
+				continue;
+			}
 
-			// Look up skill order from static Lolalytics data
+			// No live data: static table, labelled with its patch when it is old
 			const skillEntry = getSkillOrder(champ.id);
 			if (!skillEntry) {
 				logger.warn(`No skill data for ${champ.name} (${champ.id})`);
@@ -290,6 +307,7 @@ export class SkillOrder extends SingletonAction<SkillOrderSettings> {
 				pickRate: 0,
 				games: 0,
 				source: "most_common" as const,
+				fromTable: true,
 			}];
 			state.fullOrder = [{
 				sequence: skillEntry.packed,
@@ -298,7 +316,7 @@ export class SkillOrder extends SingletonAction<SkillOrderSettings> {
 				games: 0,
 				source: "most_common" as const,
 			}];
-			logger.info(`Skill order for ${champ.name} ${lane}: ${skillEntry.order} (${skillEntry.wr}% WR)`);
+			logger.info(`Skill order for ${champ.name} ${lane}: ${skillEntry.order} (static table)`);
 
 			await this.renderAction(a, state);
 		}
@@ -340,7 +358,7 @@ export class SkillOrder extends SingletonAction<SkillOrderSettings> {
 		if (prio.pickRate > 0) infoParts.push(`${prio.pickRate}% PR`);
 		if (prio.games > 0) infoParts.push(gamesStr);
 		// Static data several patches behind is labelled with its patch, not shown as current
-		const stale = staleTag(dataDragon.getVersion());
+		const stale = prio.fromTable ? staleTag(dataDragon.getVersion()) : null;
 		if (stale) infoParts.push(stale);
 		const infoStr = infoParts.length > 0 ? infoParts.join(" · ") : "Lolalytics";
 
@@ -464,7 +482,7 @@ export class SkillOrder extends SingletonAction<SkillOrderSettings> {
 			const bottomLine = nextSkill
 				? `<text x="${S / 2}" y="98" font-size="11" fill="${GOLD}" text-anchor="middle" font-family="sans-serif">Lv${currentLevel} → take ${nextSkill}</text>`
 				// Static data has no pick rate (it showed "0% Pick Rate"): show the data patch when it is old
-				: `<text x="${S / 2}" y="98" font-size="11" fill="#888" text-anchor="middle" font-family="sans-serif">${prio.pickRate > 0 ? `${prio.pickRate}% Pick Rate` : (staleTag(dataDragon.getVersion()) ?? "")}</text>`;
+				: `<text x="${S / 2}" y="98" font-size="11" fill="#888" text-anchor="middle" font-family="sans-serif">${prio.pickRate > 0 ? `${prio.pickRate}% Pick Rate` : (prio.fromTable ? staleTag(dataDragon.getVersion()) ?? "" : "")}</text>`;
 
 			content = `
 				<text x="${S / 2}" y="52" font-size="28" text-anchor="middle" font-family="sans-serif">${orderStr}</text>

@@ -24,6 +24,7 @@ import { runeData, RunePageData } from "../services/rune-data";
 import { ChampionStats, championStats } from "../services/champion-stats";
 import { getRuneIcon, getSpellIconById } from "../services/lol-icons";
 import { getChampionSpells } from "../services/spell-data";
+import { buildExtras } from "../services/build-extras";
 
 const logger = streamDeck.logger.createScope("AutoRune");
 
@@ -463,7 +464,7 @@ export class AutoRune extends SingletonAction<AutoRuneSettings> {
 				const dataLane = lane === "aram" ? await championStats.getAramLane(champAlias) : lane;
 				state.lastRunes = await runeData.getRecommendedRunes(champAlias, dataLane);
 
-				// Champion-specific spells from static Lolalytics data, with lane-aware fallback.
+				// Champion-specific spells, with lane-aware fallback.
 				// Re-fetch spells if lane changed (e.g. role swap during champ select).
 				if (state.spells.length === 0 || state.lastSpellLane !== lane) {
 					if (state.lastSpellLane && state.lastSpellLane !== lane) {
@@ -471,7 +472,9 @@ export class AutoRune extends SingletonAction<AutoRuneSettings> {
 						state.spellsApplied = false;
 					}
 					state.lastSpellLane = lane;
-					const champSpells = getChampionSpells(champ.id, lane);
+					// Current patch and lane first, the static table when there is no data
+					const live = lane === "aram" ? null : (await buildExtras.get(champAlias, lane))?.spells;
+					const champSpells = live ?? getChampionSpells(champ.id, lane);
 					if (champSpells) {
 						state.spells = [{ ids: champSpells, winRate: 0, pickRate: 0, games: 0, source: "most_common" as const }];
 						logger.info(`Champion spells for ${champ.name} ${lane}: ${spellNames(champSpells)}`);
