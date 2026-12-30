@@ -46,6 +46,8 @@ interface Dial {
 	/** Small pictures at the bottom right */
 	small?: string[];
 	bar?: { value: number; color: string };
+	/** Filled strip at the bottom, instead of details and small pictures: something was done */
+	done?: Line;
 	/** Colour of the cut: the state */
 	color: string;
 }
@@ -72,6 +74,11 @@ function draw(d: Dial): string {
 	const details = (d.details ?? []).filter((l): l is Line => !!l?.text).slice(0, 2);
 	const few = details.length < 2 && !d.small?.length;
 	row(d.main, d.aside, few ? 54 : 49, 30, x, width, KEY.even);
+	if (d.done) {
+		out += `<rect x="${x}" y="62" width="${width}" height="28" fill="${d.done.color}"/><path d="M${x + 8} 76l5 6 10-12" fill="none" stroke="${BG}" stroke-width="4"/>` +
+			textAt(d.done.text, x + 30, 83, 20, width - 34, BG, "start", MIN);
+		return svgUri(out, W, H);
+	}
 	const small = (d.small ?? []).filter(Boolean).slice(0, 2);
 	details.forEach((l, i) => {
 		const y = few ? 77 : d.bar ? 67 + i * 16 : 70 + i * 20;
@@ -121,9 +128,12 @@ const VIEWS = {
 		// ▲ the gain over the usual page is real, ≈ within the margin of error
 		const sign = typeof f.status_text === "object" ? f.status_text.value : f.status_text;
 		const status = sign === "▲" ? "BETTER" : sign === "≈" ? "SAME" : text(f.status_text).toUpperCase();
+		// The runes are in, the client refused the summoner spells: yellow on the action's side
+		const complete = tone(f.status_text, KEY.good) === KEY.good;
+		const done = applied ? { text: complete ? "APPLIED" : "RUNES ONLY", color: complete ? KEY.good : KEY.caution } : undefined;
 		return draw({
-			art: text0(f.keystone_icon), kind: "rune", dim: !applied, color: applied ? KEY.good : tone(f.status_text, KEY.quiet),
-			label: { text: text(f.title).split("·").reverse().join(" · ") }, corner: applied ? { text: "DONE", color: KEY.good } : { text: status, color: tone(f.status_text, KEY.quiet) },
+			art: text0(f.keystone_icon), kind: "rune", dim: !applied, done, color: done ? done.color : tone(f.status_text, KEY.quiet),
+			label: { text: text(f.title).split("·").reverse().join(" · ") }, corner: applied ? undefined : { text: status, color: tone(f.status_text, KEY.quiet) },
 			main: { text: text(f.rune_name) }, details: [line(f.rune_info)], small: [text0(f.spell1_icon), text0(f.spell2_icon)],
 		});
 	},

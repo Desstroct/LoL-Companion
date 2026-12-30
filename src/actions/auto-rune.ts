@@ -175,6 +175,7 @@ export class AutoRune extends SingletonAction<AutoRuneSettings> {
 	override async onKeyUp(ev: KeyUpEvent<AutoRuneSettings>): Promise<void> {
 		if (!this.hold.up(ev.action.id)) return;
 		const state = this.getState(ev.action.id);
+		if (state.over) return;
 		// Manual click: force re-apply both runes and spells
 		state.applied = false;
 		state.spellsApplied = false;
@@ -186,6 +187,7 @@ export class AutoRune extends SingletonAction<AutoRuneSettings> {
 		const a = this.actions.find((x) => x.id === actionId);
 		if (!a || !a.isKey()) return;
 		const state = this.getState(actionId);
+		if (state.over) return;
 		if (state.lastRunes.length < 2) {
 			await a.showAlert();
 			return;
@@ -199,7 +201,7 @@ export class AutoRune extends SingletonAction<AutoRuneSettings> {
 	/** Dial rotation: toggle between "Highest WR" and "Most Common" builds */
 	override async onDialRotate(ev: DialRotateEvent<AutoRuneSettings>): Promise<void> {
 		const state = this.getState(ev.action.id);
-		if (state.lastRunes.length < 2) return;
+		if (state.over || state.lastRunes.length < 2) return;
 		state.selectedIndex = (state.selectedIndex + 1) % state.lastRunes.length;
 		state.applied = false;
 		await this.renderAction(ev.action, state, ev.payload.settings);
@@ -208,6 +210,7 @@ export class AutoRune extends SingletonAction<AutoRuneSettings> {
 	/** Dial press: apply runes */
 	override async onDialUp(ev: DialUpEvent<AutoRuneSettings>): Promise<void> {
 		const state = this.getState(ev.action.id);
+		if (state.over) return;
 		// Manual press: force re-apply both runes and spells
 		state.applied = false;
 		state.spellsApplied = false;
@@ -217,6 +220,7 @@ export class AutoRune extends SingletonAction<AutoRuneSettings> {
 	/** Touch tap: apply runes */
 	override async onTouchTap(ev: TouchTapEvent<AutoRuneSettings>): Promise<void> {
 		const state = this.getState(ev.action.id);
+		if (state.over) return;
 		// Manual tap: force re-apply both runes and spells
 		state.applied = false;
 		state.spellsApplied = false;
@@ -226,11 +230,7 @@ export class AutoRune extends SingletonAction<AutoRuneSettings> {
 	private getState(actionId: string): AutoRuneState {
 		let s = this.actionStates.get(actionId);
 		if (!s) {
-			s = {
-				lastChampKey: "", lastRunes: [], selectedIndex: 0, applied: false,
-				spells: [], spellsApplied: false, lastLane: "", sure: false, loading: "",
-				runeFetchFailedUntil: 0,
-			};
+			s = emptyState();
 			this.actionStates.set(actionId, s);
 		}
 		return s;
@@ -282,20 +282,20 @@ export class AutoRune extends SingletonAction<AutoRuneSettings> {
 		const phase = await lcuApi.getGameflowPhase();
 		if (phase !== "ChampSelect") {
 			this.laneLog.clear();
+			// The draft often ends seconds after the runes went in: the confirmation stays until the game is over
+			const started = phase === "GameStart" || phase === "InProgress" || phase === "Reconnect";
 			let hadState = false;
 			for (const s of this.actionStates.values()) {
+				if (started && s.applied) {
+					s.over = true;
+					continue;
+				}
 				if (s.lastChampKey !== "") hadState = true;
-				s.lastChampKey = "";
-				s.lastRunes = [];
-				s.selectedIndex = 0;
-				s.applied = false;
-				s.spells = [];
-				s.spellsApplied = false;
-				s.lastLane = "";
-				s.loading = "";
+				Object.assign(s, emptyState());
 			}
 			if (hadState) {
 				for (const a of this.actions) {
+					if (this.getState(a.id).over) continue;
 					const s = (await a.getSettings()) as AutoRuneSettings;
 					const role = roleLabel(s);
 					const mode = s.autoApply ? "Auto" : "Manual";
@@ -317,6 +317,7 @@ export class AutoRune extends SingletonAction<AutoRuneSettings> {
 		}
 
 		// We're in champ select — find our champion
+		for (const s of this.actionStates.values()) if (s.over) Object.assign(s, emptyState());
 		const session = await lcuApi.getChampSelectSession();
 		if (!session) return;
 
@@ -519,7 +520,7 @@ export class AutoRune extends SingletonAction<AutoRuneSettings> {
 			// ≈ it is within the margin of error (no reason to prefer it)
 			let statusLabel = state.applied ? "✓" : "";
 			let statusColor = fullyApplied ? GREEN : state.applied ? "#F1C40F" : "#555555";
-			if (!state.applied && applies === "Tap") {
+			if (!state.applied && (applies === "Tap" || (applies === "Manual" && !rune.edge))) {
 				statusLabel = "Tap";
 				statusColor = "#E67E22";
 			} else if (!state.applied && rune.edge) {
@@ -667,15 +668,35 @@ export class AutoRune extends SingletonAction<AutoRuneSettings> {
 				}
 			}
 
-			// Re-render to show the ✅ mark
 			await this.renderAction(a, state, settings);
+			if (state.applied) await this.shareApplied(a.id, state, rune);
 		} catch (e) {
 			logger.error(`applyRunes error: ${e}`);
 		}
 	}
+
+	/** The client has one active page: the other keys and dials showing that same page confirm it too. */
+	private async shareApplied(from: string, applied: AutoRuneState, rune: RunePageData): Promise<void> {
+		for (const other of this.actions) {
+			const s = this.getState(other.id);
+			if (other.id === from || s.lastChampKey !== applied.lastChampKey || s.lastLane !== applied.lastLane) continue;
+			if (s.lastRunes[s.selectedIndex]?.selectedPerkIds.join() !== rune.selectedPerkIds.join()) continue;
+			s.applied = true;
+			s.spellsApplied = applied.spellsApplied;
+			await this.renderAction(other, s, await other.getSettings());
+		}
+	}
 }
 
+const emptyState = (): AutoRuneState => ({
+	lastChampKey: "", lastRunes: [], selectedIndex: 0, applied: false,
+	spells: [], spellsApplied: false, lastLane: "", sure: false, loading: "",
+	runeFetchFailedUntil: 0, over: false,
+});
+
 interface AutoRuneState {
+	/** The draft is over, the runes were applied: shown until the game ends, nothing can be changed any more */
+	over: boolean;
 	lastChampKey: string;
 	lastRunes: RunePageData[];
 	selectedIndex: number;

@@ -175,3 +175,51 @@ test("the best win rate page never hides the lane a tap would apply", async () =
   await poll(start(key), draft({ position: "bottom", champion: "Jinx", locked: true }));
   assert.equal(key.shown.text, "BOT\nTAP\nbottom\nBEST");
 });
+
+test("the confirmation stays during the game, then leaves", async () => {
+  const dial = surface("dial", "d", { autoApply: true });
+  const ar = start(dial);
+  await poll(ar, draft({ position: "bottom", champion: "Jinx", locked: true }));
+  assert.equal(dial.shown.status_text, "✓");
+  for (const phase of ["GameStart", "InProgress"]) {
+    client.phase = phase;
+    await poll(ar);
+    assert.equal(dial.shown.status_text, "✓", phase);
+  }
+  const before = client.applied.length;
+  await ar.onDialUp({ action: dial, payload: { settings: {} } });
+  assert.equal(client.applied.length, before, "a press during the game changes nothing");
+  client.phase = "EndOfGame";
+  await poll(ar);
+  assert.equal(dial.shown.rune_name, "Waiting...");
+  // The same champion again: applied again, not believed done
+  client.phase = "ChampSelect";
+  await poll(ar, draft({ position: "bottom", champion: "Jinx", locked: true }));
+  assert.equal(client.applied.length, before + 1);
+});
+
+test("a draft cancelled after the runes went in does not stay confirmed", async () => {
+  const dial = surface("dial", "d", { autoApply: true });
+  const ar = start(dial);
+  await poll(ar, draft({ position: "bottom", champion: "Jinx", locked: true }));
+  client.phase = "Matchmaking";
+  await poll(ar);
+  assert.equal(dial.shown.rune_name, "Waiting...");
+});
+
+test("runes applied from a key are confirmed on the dial too, unless it shows another page", async () => {
+  const key = surface("key", "k", {}), dial = surface("dial", "d", {});
+  const ar = start(key, dial);
+  await poll(ar, draft({ position: "bottom", champion: "Jinx", locked: true }));
+  assert.equal(dial.shown.status_text, "Tap");
+  ar.onKeyDown({ action: key });
+  await ar.onKeyUp({ action: key, payload: { settings: {} } });
+  assert.equal(dial.shown.status_text, "✓");
+
+  globalThis.__runes = async () => [...page("bottom"), { ...page("top")[0], source: "highest_wr" }];
+  await poll(ar, draft({ position: "bottom", champion: "Ahri", locked: true }));
+  await ar.onDialRotate({ action: dial, payload: { settings: {} } });
+  ar.onKeyDown({ action: key });
+  await ar.onKeyUp({ action: key, payload: { settings: {} } });
+  assert.notEqual(dial.shown.status_text, "✓");
+});

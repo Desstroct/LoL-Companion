@@ -15,7 +15,10 @@ test("the lane of the runes is always readable, whoever the champion is", () => 
   const f = { keystone_icon: "data:k", title: "Heimerdinger·MID", rune_name: c("Summon Aery", "#FFFFFF"), rune_info: "Pop 51.9%", spell1_icon: "data:a", spell2_icon: "data:b" };
   assert.match(words("auto-rune", { ...f, status_text: c("Tap", "#E67E22") })[0], /^MID · Heimer/);
   assert.equal(words("auto-rune", { ...f, status_text: c("Tap", "#E67E22") })[1], "TAP");
-  assert.equal(words("auto-rune", { ...f, rune_name: c("Summon Aery", "#2ECC71"), status_text: c("✓", "#2ECC71") })[1], "DONE");
+  const applied = (color) => words("auto-rune", { ...f, rune_name: c("Summon Aery", "#2ECC71"), status_text: c("✓", color) });
+  assert.equal(applied("#2ECC71").at(-1), "APPLIED");
+  assert.equal(applied("#F1C40F").at(-1), "RUNES ONLY", "the client refused the spells");
+  assert.ok(!words("auto-rune", f).includes("APPLIED"));
   assert.equal(words("auto-rune", { ...f, status_text: c("≈", "#888888") })[1], "SAME");
   assert.deepEqual(picturesOf(dialImage("auto-rune", f)), ["data:k", "data:a", "data:b"]);
 });
