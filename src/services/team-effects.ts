@@ -1,14 +1,9 @@
-import streamDeck from "@elgato/streamdeck";
 import { dataDragon } from "./data-dragon";
-import { throttledFetch } from "./lolalytics-throttle";
+import { loadBest, STATS_TTL } from "./lolalytics";
 import { DiskCache } from "./disk-cache";
 import { numPref } from "./prefs";
 import type { LaneShares } from "./draft-scoring";
 import type { PickResult } from "./champion-stats";
-
-const logger = streamDeck.logger.createScope("TeamEffects");
-
-const LOLALYTICS_API = "https://a1.lolalytics.com";
 
 /** Another player of the draft: champion key and the lane they (most likely) play. */
 export interface DraftPlayer {
@@ -39,6 +34,9 @@ export function parseEffects(raw: RawTable | undefined): EffectTable {
 	}
 	return out;
 }
+
+/** build-team carries no total: each game counts once per ally lane. */
+const gamesOf = (t: EffectTable): number => Math.max(0, ...Object.values(t).map((rows) => Object.values(rows).reduce((s, [, n]) => s + n, 0)));
 
 export function effectOf(table: EffectTable | null | undefined, who: DraftPlayer): number {
 	const e = table?.[who.lane]?.[who.key];
@@ -83,7 +81,7 @@ export function withTeam(pick: PickResult, effect: number): PickResult {
  * Ally effects do not have that problem, so one request per ally is enough.
  */
 class TeamEffects {
-	private cache = new DiskCache<EffectTable>("team-effects.json", 12 * 60 * 60 * 1000, 200);
+	private cache = new DiskCache<EffectTable>("team-effects.json", STATS_TTL, 200);
 	private pending = new Map<string, Promise<EffectTable | null>>();
 
 	/** The best candidates re-ranked with their team effect, followed by the others unchanged. */
@@ -124,22 +122,23 @@ class TeamEffects {
 	private async load(key: string, ep: "build-full" | "build-team", alias: string, lane: string, patch: string): Promise<EffectTable | null> {
 		const cached = await this.cache.get(key);
 		if (cached) return cached.data;
-		// Current patch first, then the last 30 days while the new patch has too little data
-		for (const p of [patch, "30"]) {
-			const url = `${LOLALYTICS_API}/mega/?ep=${ep}&v=1&patch=${p}&c=${alias}&lane=${lane}&tier=emerald_plus&queue=ranked&region=all`;
-			try {
-				const response = await throttledFetch(url, { signal: AbortSignal.timeout(15_000) });
-				if (!response.ok) continue;
-				const json = (await response.json()) as { enemy?: RawTable; team?: RawTable };
-				const table = parseEffects(ep === "build-full" ? json.enemy : json.team);
-				if (Object.values(table).every((rows) => Object.keys(rows).length === 0)) continue;
-				await this.cache.set(key, table);
-				return table;
-			} catch (e) {
-				logger.warn(`Fetch failed for ${ep} ${alias} ${lane} (patch=${p}): ${e}`);
-			}
-		}
-		return null;
+		const best = await loadBest(`${ep === "build-full" ? "enemies" : "allies"}:${alias}:${lane}`, patch, `ep=${ep}&c=${alias}&lane=${lane}`, (json: { enemy?: RawTable; team?: RawTable; n?: number }) => {
+			const data = parseEffects(ep === "build-full" ? json.enemy : json.team);
+			return Object.values(data).every((rows) => Object.keys(rows).length === 0) ? null : { data, games: json.n ?? gamesOf(data) };
+		});
+		if (!best) return this.cache.fallback(key);
+		await this.cache.set(key, best.data, best.timestamp);
+		return best.data;
+	}
+
+	/** Download in advance what refine() needs about a candidate. True when it is available. */
+	async preload(ep: "build-full" | "build-team", alias: string, lane: string): Promise<boolean> {
+		return (await this.table(ep, alias, lane)) !== null;
+	}
+
+	/** Ask for new data on the next use (keys under `prefix`); the old one stays until it arrives. */
+	markStale(prefix?: string): Promise<void> {
+		return this.cache.markStale(prefix);
 	}
 
 	async flushCache(): Promise<void> {

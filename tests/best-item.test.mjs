@@ -33,17 +33,17 @@ const player = (championName, team, owned = [], o = {}) => ({
   scores: { kills: 0, deaths: 0, assists: 0, creepScore: 0, ...o },
 });
 /** Poll once on a game and return the dial content. */
-async function show({ mine = [], gold = 0, enemies = [], runes = [], bootsShare = { [GREAVES]: 0.9, [STEELCAPS]: 0.1 }, style = "ad" }) {
+async function show({ thin = false, mine = [], gold = 0, enemies = [], runes = [], bootsShare = { [GREAVES]: 0.9, [STEELCAPS]: 0.1 }, style = "ad" }) {
   const shown = {};
   globalThis.__actions = [{ id: "d", isDial: () => true, isKey: () => false, setFeedback: async (f) => Object.assign(shown, f) }];
-  globalThis.__build = { startingItems: [itemId("Doran's Blade")], fullBuild: FIXED, paths, style, boots: bootsShare };
+  globalThis.__build = { startingItems: [itemId("Doran's Blade")], fullBuild: FIXED, paths, style, boots: bootsShare, thin };
   globalThis.__game = {
     allPlayers: [player("Jinx", "ORDER", mine), ...enemies],
     activePlayer: { currentGold: gold, fullRunes: { generalRunes: runes.map((id) => ({ id })), primaryRuneTree: { id: 8000 }, secondaryRuneTree: { id: 8300 } } },
     gameData: { gameTime: 900 }, events: { Events: [] },
   };
   await new BestItem().updateAll();
-  return shown;
+  return { ...shown, title: shown.title?.value ?? shown.title };
 }
 const cost = (id) => items[id].gold.total;
 const DORAN = itemId("Doran's Blade");
@@ -83,4 +83,10 @@ test("Magical Footwear: no boots proposed while waiting for the free ones", asyn
   const mine = allButBoots.slice(0, 4);
   assert.equal((await show({ mine })).item_name, "Berserker's Greav…");
   assert.notEqual((await show({ mine, runes: [8304] })).item_name, "Berserker's Greav…");
+});
+
+test("a build from too few games says so on every view", async () => {
+  assert.match((await show({ thin: true })).title, /LOW DATA/);
+  assert.match((await show({ thin: true, mine: [DORAN] })).title, /LOW DATA/);
+  assert.doesNotMatch((await show({ mine: [DORAN] })).title, /LOW DATA/);
 });

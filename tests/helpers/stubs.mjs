@@ -33,6 +33,8 @@ export class DiskCache {
   async getRaw(k) { return this.m.get(k); }
   async flush() {}
   async clear() { this.m.clear(); }
+  async markStale(p = "") { this.old = new Map(this.m); for (const k of [...this.m.keys()]) if (k.startsWith(p)) this.m.delete(k); }
+  async fallback(k) { return (this.m.get(k) ?? this.old?.get(k))?.data ?? null; }
 }
 `;
 

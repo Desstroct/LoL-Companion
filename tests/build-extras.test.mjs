@@ -42,14 +42,14 @@ test("Smite belongs to the jungle and only there", () => {
 });
 
 test("unusable payloads give nothing rather than something wrong", () => {
-  assert.deepEqual(parseBuildFull({}, "top"), { skills: [], spells: null, start: [], boots: {} });
+  assert.deepEqual(parseBuildFull({}, "top"), { skills: [], spells: null, start: [], boots: {}, games: 0 });
   assert.deepEqual(parseBuildFull({ skillOrder: [["QQE", 50, 90, 9000]], skill15: yorick.skill15 }, "top").skills, []);
   assert.deepEqual(parseBuildFull({ skillOrder: [["QEW", 50, 90, 50]], skill15: yorick.skill15 }, "top").skills, [], "too few games");
 });
 
 test("two actions asking at once share one request, then the cache", async () => {
   let calls = 0;
-  globalThis.__fetch = async () => { calls++; return yorick; };
+  globalThis.__fetch = async () => { calls++; return { ...yorick, n: 50000 }; };
   const [a, b] = await Promise.all([buildExtras.get("yorick", "top"), buildExtras.get("yorick", "top")]);
   await buildExtras.get("yorick", "top");
   assert.equal(calls, 1);

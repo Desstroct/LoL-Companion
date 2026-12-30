@@ -1,11 +1,6 @@
-import streamDeck from "@elgato/streamdeck";
 import { dataDragon } from "./data-dragon";
-import { throttledFetch } from "./lolalytics-throttle";
+import { loadBest, STATS_TTL } from "./lolalytics";
 import { DiskCache } from "./disk-cache";
-
-const logger = streamDeck.logger.createScope("BuildExtras");
-
-const LOLALYTICS_API = "https://a1.lolalytics.com";
 
 export interface SkillOption {
 	/** Max priority, e.g. "QEW" */
@@ -27,6 +22,8 @@ export interface BuildExtras {
 	start: number[];
 	/** Share (0-1) of each finished pair of boots among the games with one, by item id */
 	boots: Record<string, number>;
+	/** Games of the champion in the lane */
+	games: number;
 }
 
 /** The parts of the `ep=build-full` payload used here. */
@@ -37,6 +34,8 @@ export interface BuildFullResponse {
 	skill15?: [number, number, number, number][];
 	/** ["4_12", win rate, pick rate, games] */
 	spells?: [string, number, number, number][];
+	/** Games of the champion in the lane */
+	n?: number;
 	/** ["1054_2003", win rate, pick rate, games] */
 	startSet?: [string, number, number, number][];
 	/** [item id (9999 = none), win rate, pick rate, games, average minute] */
@@ -104,12 +103,13 @@ export function parseBuildFull(json: BuildFullResponse, lane: string): BuildExtr
 		spells: pair ? [pair[0], pair[1]] : null,
 		start: start ? start[0].split("_").map(Number).filter((n) => n > 0) : [],
 		boots: total >= MIN_GAMES ? Object.fromEntries(finished.map((b) => [String(b[0]), b[3] / total])) : {},
+		games: Number(json.n) || 0,
 	};
 }
 
 /** Skill orders, summoner spells, starting items and boots of the current patch, per champion and lane. */
 class BuildExtrasService {
-	private cache = new DiskCache<BuildExtras>("build-extras.json", 12 * 60 * 60 * 1000);
+	private cache = new DiskCache<BuildExtras>("build-extras.json", STATS_TTL);
 	private pending = new Map<string, Promise<BuildExtras | null>>();
 
 	/** Null when the data cannot be had: callers fall back to the static tables. */
@@ -127,22 +127,19 @@ class BuildExtrasService {
 
 	private async load(key: string, alias: string, lane: string, patch: string): Promise<BuildExtras | null> {
 		const cached = await this.cache.get(key);
-		if (cached?.data.boots) return cached.data; // entries cached before boots existed are refetched
-		// Current patch first, then the last 30 days while the new patch has too little data
-		for (const p of [patch, "30"]) {
-			const url = `${LOLALYTICS_API}/mega/?ep=build-full&v=1&patch=${p}&c=${alias}&lane=${lane}&tier=emerald_plus&queue=ranked&region=all`;
-			try {
-				const response = await throttledFetch(url, { signal: AbortSignal.timeout(10_000) });
-				if (!response.ok) continue;
-				const data = parseBuildFull((await response.json()) as BuildFullResponse, lane);
-				if (data.skills.length === 0 && !data.spells && data.start.length === 0) continue;
-				await this.cache.set(key, data);
-				return data;
-			} catch (e) {
-				logger.warn(`Fetch failed for ${alias} ${lane} (patch=${p}): ${e}`);
-			}
-		}
-		return null;
+		if (cached?.data.games !== undefined) return cached.data; // entries cached before game counts are refetched
+		const best = await loadBest(`skills:${alias}:${lane}`, patch, `ep=build-full&c=${alias}&lane=${lane}`, (json: BuildFullResponse) => {
+			const data = parseBuildFull(json, lane);
+			return data.skills.length === 0 && !data.spells && data.start.length === 0 ? null : { data, games: data.games };
+		});
+		if (!best) return this.cache.fallback(key);
+		await this.cache.set(key, best.data, best.timestamp);
+		return best.data;
+	}
+
+	/** Ask for new data on the next use (keys under `prefix`); the old one stays until it arrives. */
+	markStale(prefix?: string): Promise<void> {
+		return this.cache.markStale(prefix);
 	}
 
 	async flushCache(): Promise<void> {

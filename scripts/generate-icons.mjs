@@ -219,6 +219,7 @@ function getAssetUrls(ddVersion) {
 
     // Coach Insights → Rod of Ages (growth over time)
     'coach-insights': `${DD}/img/item/6657.png`,
+    'data-status': null, // drawn from SIDEBAR_GLYPHS
 
     // Team Comp → Banner of Command (team coordination symbol)
     'team-comp': `${DD}/img/spell/SummonerBarrier.png`,
@@ -248,6 +249,8 @@ const SIDEBAR_GLYPHS = {
   'lane-intel': '<path d="M3 20 Q20 5 37 20 Q20 35 3 20 Z"/><circle cx="20" cy="20" r="5.5" fill="#FFFFFF"/>',
   // Comp Check → two overlapping circles: the two damage profiles of a team
   'comp-check': '<circle cx="14.5" cy="20" r="10.5"/><circle cx="25.5" cy="20" r="10.5"/>',
+  // Data Status → a refresh arrow around a check mark
+  'data-status': '<path d="M34 20 A14 14 0 1 1 28.5 8.9"/><path d="M29.5 2.5 V10 H22"/><path d="M14 20.5 L18.5 25 L26 16"/>',
   // Coach Insights → rising bars: your trend over time
   'coach-insights': '<path d="M6 35.5 H34"/><g fill="#FFFFFF" stroke="none"><rect x="7" y="22" width="6" height="11"/><rect x="17" y="14" width="6" height="19"/><rect x="27" y="5" width="6" height="28"/></g>',
 };

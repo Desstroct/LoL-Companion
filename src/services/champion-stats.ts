@@ -1,6 +1,6 @@
 import streamDeck from "@elgato/streamdeck";
 import { dataDragon } from "./data-dragon";
-import { throttledFetch } from "./lolalytics-throttle";
+import { loadBest, STATS_TTL } from "./lolalytics";
 import { DiskCache } from "./disk-cache";
 import { UNKNOWN_CHAMPION_PENALTY } from "./player-profile";
 import { numPref } from "./prefs";
@@ -40,8 +40,6 @@ export function getDamageType(champ: { tags: string[] }): "ap" | "ad" | "mixed" 
 	if (primary === "Tank") return "mixed";
 	return "mixed";
 }
-
-const LOLALYTICS_API = "https://a1.lolalytics.com";
 
 /** Normalize lane name to a canonical form for comparison. */
 const LANE_NORMALIZE: Record<string, string> = {
@@ -101,7 +99,7 @@ export interface MatchupData {
  */
 export class ChampionStats {
 	/** Cache: "championKey:lane" → { data, timestamp } */
-	private readonly CACHE_TTL = 30 * 60 * 1000; // 30 minutes
+	private readonly CACHE_TTL = STATS_TTL;
 	private cache = new DiskCache<MatchupData[]>("champion-stats.json", this.CACHE_TTL);
 
 	constructor() {
@@ -257,22 +255,19 @@ export class ChampionStats {
 			return champ ? { alias: ChampionStats.toLolalytics(champ.id), name: champ.name } : null;
 		};
 
-		// Current patch first, then the last 30 days when the new patch has too little data yet
-		for (const patch of [currentPatch, "30"]) {
-			const url = `${LOLALYTICS_API}/mega/?ep=tier&v=1&patch=${patch}&lane=${lane}&tier=${tier}&queue=ranked&region=all`;
-			try {
-				const response = await throttledFetch(url, { signal: AbortSignal.timeout(10_000) });
-				if (!response.ok) continue;
-				const rows = parseLaneTier((await response.json()) as Parameters<typeof parseLaneTier>[0], lane, resolve);
-				if (eligibleBlind(rows).length >= 10) {
-					await this.tierCache.set(key, rows);
-					return rows;
-				}
-			} catch (e) {
-				logger.warn(`Tier list fetch failed for ${lane} (patch=${patch}): ${e}`);
-			}
-		}
-		return [];
+		const best = await loadBest(`tiers:${lane}`, currentPatch, `ep=tier&lane=${lane}`, (json: Parameters<typeof parseLaneTier>[0]) => {
+			const rows = parseLaneTier(json, lane, resolve);
+			return eligibleBlind(rows).length >= 10 ? { data: rows, games: rows.reduce((s, r) => s + r.games, 0) } : null;
+		});
+		if (!best) return (await this.tierCache.fallback(key)) ?? [];
+		await this.tierCache.set(key, best.data, best.timestamp);
+		return best.data;
+	}
+
+	/** Ask for new data on the next use; the old one stays until it arrives. */
+	async markStale(prefix?: string): Promise<void> {
+		await Promise.all([this.cache.markStale(prefix), this.tierCache.markStale(prefix)]);
+		this.sharesUntil = 0;
 	}
 
 	/**
@@ -368,7 +363,6 @@ export class ChampionStats {
 
 	/**
 	 * Fetch matchup data for a champion on a lane via Lolalytics JSON API.
-	 * Retries up to 2 times on failure with exponential backoff.
 	 *
 	 * @param championAlias - Lolalytics champion alias (lowercase, e.g. "aatrox")
 	 * @param lane - Lolalytics lane string (e.g. "top", "middle", "support")
@@ -390,108 +384,36 @@ export class ChampionStats {
 		}
 		const currentPatch = `${patchParts[0]}.${patchParts[1]}`;
 
-		// Try current patch first, then "30" (last 30 days) as fallback
-		// Early in a new patch, Lolalytics may not have enough data
-		const patchesToTry = [currentPatch, "30"];
-
-		for (const patch of patchesToTry) {
-			const url = `${LOLALYTICS_API}/mega/?ep=counter&p=d&v=1&patch=${patch}&c=${championAlias}&lane=${lane}&tier=${tier}&queue=ranked&region=all`;
-
-			try {
-				logger.debug(`Fetching matchups: ${url}`);
-
-				const response = await throttledFetch(url, {
-					signal: AbortSignal.timeout(10_000),
+		const best = await loadBest(`matchups:${championAlias}:${lane}`, currentPatch, `ep=counter&p=d&c=${championAlias}&lane=${lane}`, (json: LolalyticCounterResponse) => {
+			if (!Array.isArray(json?.counters)) return null;
+			const data: MatchupData[] = [];
+			for (const c of json.counters) {
+				if (!c.cid || c.n < 50) continue; // Skip very low sample sizes
+				const champ = dataDragon.getChampionByKey(String(c.cid));
+				data.push({
+					alias: champ ? ChampionStats.toLolalytics(champ.id) : String(c.cid),
+					name: champ?.name ?? `Champion ${c.cid}`,
+					winRateVs: c.vsWr,
+					games: c.n,
+					defaultLane: c.defaultLane,
+					allWr: c.allWr,
 				});
-
-				if (!response.ok) {
-					logger.warn(`Lolalytics API returned ${response.status} for ${championAlias} ${lane} (patch=${patch})`);
-					continue;
-				}
-
-				const json = await response.json() as LolalyticCounterResponse;
-
-				if (!json?.counters || !Array.isArray(json.counters)) {
-					logger.warn(`Invalid API response structure for ${championAlias} ${lane} (patch=${patch})`);
-					continue;
-				}
-
-				const matchups: MatchupData[] = [];
-
-				for (const c of json.counters) {
-					if (!c.cid || c.n < 50) continue; // Skip very low sample sizes
-
-					// Resolve champion info from Data Dragon using numeric key
-					const champ = dataDragon.getChampionByKey(String(c.cid));
-					const alias = champ ? ChampionStats.toLolalytics(champ.id) : String(c.cid);
-					const name = champ?.name ?? `Champion ${c.cid}`;
-
-					matchups.push({
-						alias,
-						name,
-						winRateVs: c.vsWr,
-						games: c.n,
-						defaultLane: c.defaultLane,
-						allWr: c.allWr,
-					});
-				}
-
-				if (matchups.length === 0) {
-					logger.warn(`0 matchups from API for ${championAlias} ${lane} (patch=${patch})`);
-					continue;
-				}
-
-				if (patch !== currentPatch) {
-					logger.info(`Using patch=${patch} fallback for ${championAlias} ${lane} (current patch has no data)`);
-				}
-				logger.info(`Parsed ${matchups.length} matchups for ${championAlias} ${lane} via API`);
-				await this.cache.set(key, matchups);
-				return matchups;
-			} catch (e) {
-				logger.error(`Failed to fetch matchups for ${championAlias} ${lane} (patch=${patch}): ${e}`);
 			}
+			return data.length > 0 ? { data, games: data.reduce((s, m) => s + m.games, 0) } : null;
+		});
+		if (best) {
+			logger.info(`${best.data.length} matchups for ${championAlias} ${lane} (${best.from})`);
+			await this.cache.set(key, best.data, best.timestamp);
+			return best.data;
 		}
 
-		logger.warn(`All patch attempts failed for ${championAlias} ${lane}`);
-
-		// Lane fallback: if no data for the requested lane, try "default" (champion's primary lane)
-		if (lane !== "default") {
-			for (const patch of patchesToTry) {
-				// Brief delay between fallback attempts (throttledFetch handles rate limiting)
-				await new Promise((r) => setTimeout(r, 250));
-				const fallbackUrl = `${LOLALYTICS_API}/mega/?ep=counter&p=d&v=1&patch=${patch}&c=${championAlias}&lane=default&tier=${tier}&queue=ranked&region=all`;
-				try {
-					logger.debug(`Trying default lane fallback for ${championAlias} (patch=${patch})`);
-					const response = await throttledFetch(fallbackUrl, { signal: AbortSignal.timeout(10_000) });
-					if (!response.ok) continue;
-					const json = await response.json() as LolalyticCounterResponse;
-					if (!json?.counters || !Array.isArray(json.counters)) continue;
-					const matchups: MatchupData[] = [];
-					for (const c of json.counters) {
-						if (!c.cid || c.n < 50) continue;
-						const champ = dataDragon.getChampionByKey(String(c.cid));
-						const alias = champ ? ChampionStats.toLolalytics(champ.id) : String(c.cid);
-						const name = champ?.name ?? `Champion ${c.cid}`;
-						matchups.push({ alias, name, winRateVs: c.vsWr, games: c.n, defaultLane: c.defaultLane, allWr: c.allWr });
-					}
-					if (matchups.length > 0) {
-						logger.info(`Lane fallback: ${matchups.length} matchups for ${championAlias} via default lane (requested: ${lane})`);
-						await this.cache.set(key, matchups);
-						return matchups;
-					}
-				} catch (e) {
-					logger.debug(`Default lane fallback failed for ${championAlias}: ${e}`);
-				}
-			}
-		}
-
-		// Expected for off-meta picks (nunu top...) — Lolalytics has no sample.
-		// Callers degrade gracefully, so this is not an error.
-		logger.warn(`No matchup data for ${championAlias} ${lane} on any lane or patch`);
-		// Cache empty result with short TTL to prevent repeated API spam
-		await this.cache.set(key, [], Date.now() - this.CACHE_TTL + 5 * 60 * 1000);
-		const fallback = await this.cache.getRaw(key);
-		return fallback?.data ?? [];
+		// Never the matchups of another lane: they used to stand in silently, and proposed mid bans for a
+		// champion picked in the jungle. Older data of this lane, else nothing.
+		const old = await this.cache.fallback(key);
+		if (old && old.length > 0) return old;
+		logger.warn(`No matchup data for ${championAlias} ${lane}`);
+		await this.cache.set(key, [], Date.now() - this.CACHE_TTL + 5 * 60 * 1000); // retry in 5 minutes
+		return [];
 	}
 
 	/**

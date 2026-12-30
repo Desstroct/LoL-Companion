@@ -1,6 +1,6 @@
 import streamDeck from "@elgato/streamdeck";
 import { dataDragon } from "./data-dragon";
-import { throttledFetch } from "./lolalytics-throttle";
+import { loadBest, MIN_TRUSTED_GAMES, STATS_TTL } from "./lolalytics";
 import { DiskCache } from "./disk-cache";
 
 const logger = streamDeck.logger.createScope("RuneData");
@@ -15,8 +15,6 @@ const logger = streamDeck.logger.createScope("RuneData");
  * Tree index → Riot style ID mapping:
  *   0=Precision(8000), 1=Domination(8100), 2=Sorcery(8200), 3=Resolve(8400), 4=Inspiration(8300)
  */
-const LOLALYTICS_API = "https://a1.lolalytics.com";
-
 /**
  * Lolalytics tree index → Riot tree style ID.
  * Order: Precision, Domination, Sorcery, Resolve, Inspiration.
@@ -73,6 +71,8 @@ export interface RunePageData {
 	edge?: "real" | "noise";
 	/** The most common and the highest-WR page are the same page */
 	identical?: boolean;
+	/** Too few games of the champion in this lane to rely on the page */
+	thin?: boolean;
 }
 
 /**
@@ -83,8 +83,7 @@ export interface RunePageData {
  * The JSON API does not support matchup-specific runes (vs parameter is ignored).
  */
 export class RuneData {
-	private readonly CACHE_TTL = 30 * 60 * 1000; // 30 min
-	private cache = new DiskCache<RunePageData[]>("rune-data.json", this.CACHE_TTL);
+	private cache = new DiskCache<RunePageData[]>("rune-data.json", STATS_TTL);
 
 	constructor() {
 		// Auto-invalidate cache when a new patch is detected
@@ -100,9 +99,9 @@ export class RuneData {
 	 * they are the same. The Lolalytics rune endpoint ignores the opponent (verified with
 	 * vs and a second champion: identical response), so there is no matchup parameter.
 	 */
-	async getRecommendedRunes(championAlias: string, lane: string, tier = "emerald_plus"): Promise<RunePageData[]> {
+	async getRecommendedRunes(championAlias: string, lane: string): Promise<RunePageData[]> {
 		const patch = this.getCurrentPatch();
-		const key = `${championAlias}:${lane}:${tier}:${patch}`;
+		const key = `${championAlias}:${lane}:emerald_plus:${patch}`;
 		const cached = await this.cache.get(key);
 
 		// Pages cached before pick rates existed are refetched rather than shown without them
@@ -111,11 +110,21 @@ export class RuneData {
 		}
 
 		// JSON API is the only working source (SSR is blocked by Cloudflare)
-		const data = await this.fetchFromApi(championAlias, lane, tier);
-		if (data.length > 0) {
-			await this.cache.set(key, data);
-		}
+		const best = await loadBest(`runes:${championAlias}:${lane}`, patch, `ep=rune&c=${championAlias}&lane=${lane}`, (json: RuneApiResponse) => {
+			const games = json?.header?.n ?? 0;
+			const data = json?.summary?.runes ? this.parseApiRunes(json.summary.runes, games) : [];
+			return data.length > 0 ? { data, games } : null;
+		});
+		if (!best) return (await this.cache.fallback(key)) ?? [];
+		const data = best.games < MIN_TRUSTED_GAMES ? best.data.map((p) => ({ ...p, thin: true })) : best.data;
+		logger.info(`Runes for ${championAlias} ${lane}: ${data.map((d) => `${d.source} ${d.keystoneName} ${d.winRate}%`).join(", ")} (${best.games} games, ${best.from})`);
+		await this.cache.set(key, data, best.timestamp);
 		return data;
+	}
+
+	/** Ask for new data on the next use (keys under `prefix`); the old one stays until it arrives. */
+	markStale(prefix?: string): Promise<void> {
+		return this.cache.markStale(prefix);
 	}
 
 	/** Extract major.minor patch from Data Dragon version (e.g. "16.11.1" → "16.11"). */
@@ -128,57 +137,6 @@ export class RuneData {
 	/** Flush cache to disk (call on shutdown). */
 	async flushCache(): Promise<void> {
 		await this.cache.flush();
-	}
-
-	/**
-	 * Fetch rune pages from the Lolalytics JSON API (`ep=rune`).
-	 */
-	private async fetchFromApi(championAlias: string, lane: string, tier = "emerald_plus"): Promise<RunePageData[]> {
-		const currentPatch = this.getCurrentPatch();
-		// Try current patch first, then "30" (last 30 days) as fallback
-		// Early in a new patch, Lolalytics may not have enough data
-		const patchesToTry = [currentPatch, "30"];
-
-		for (const patch of patchesToTry) {
-			const url = `${LOLALYTICS_API}/mega/?ep=rune&v=1&patch=${patch}&c=${championAlias}&lane=${lane}&tier=${tier}&queue=ranked&region=all`;
-
-			try {
-				logger.debug(`Fetching runes (patch=${patch}): ${url}`);
-
-				const response = await throttledFetch(url, { signal: AbortSignal.timeout(10_000) });
-				if (!response.ok) {
-					logger.warn(`Lolalytics API returned ${response.status} for rune data (patch=${patch})`);
-					continue;
-				}
-
-				const json = (await response.json()) as RuneApiResponse;
-
-				if (!json?.summary?.runes) {
-					logger.warn(`Invalid rune API response for ${championAlias} ${lane} (patch=${patch})`);
-					continue;
-				}
-
-				const data = this.parseApiRunes(json.summary.runes, json.header?.n ?? 0);
-
-				if (data.length > 0) {
-					if (patch !== currentPatch) {
-						logger.info(`Using patch=${patch} fallback for ${championAlias} ${lane} runes (current patch has no data)`);
-					}
-					logger.info(
-						`Parsed ${data.length} rune page(s) for ${championAlias} ${lane}: ` +
-							data.map((d) => `${d.source} ${d.keystoneName} ${d.winRate}%`).join(", "),
-					);
-					return data;
-				}
-
-				logger.warn(`No rune data found for ${championAlias} ${lane} (patch=${patch})`);
-			} catch (e) {
-				logger.error(`Rune fetch failed for ${championAlias} ${lane} (patch=${patch}): ${e}`);
-			}
-		}
-
-		logger.warn(`All patch attempts failed for ${championAlias} ${lane} runes`);
-		return [];
 	}
 
 	// ─────────── API response parsing ───────────

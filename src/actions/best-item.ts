@@ -393,6 +393,8 @@ export class BestItem extends SingletonAction {
 			}
 
 			const styleLabel = style ? ` · ${style.toUpperCase()}` : "";
+			// Said on every view: a build from a handful of games must not look like a sure one
+			const thin = state.currentBuild.thin === true;
 
 			// ── Starting items: auto-transition to build once player buys (one-shot) ──
 			if (state.browseIndex === 0 && !state.autoTransitioned) {
@@ -413,7 +415,7 @@ export class BestItem extends SingletonAction {
 						const secondName = startItems.length > 1 ? dataDragon.getItemName(startItems[1]) : "";
 						await a.setFeedback({
 							item_icon: firstIcon ?? "",
-							title: `STARTING${styleLabel}`,
+							title: thin ? { value: "STARTING·LOW DATA", color: "#E67E22" } : { value: `STARTING${styleLabel}`, color: "#FFD700" },
 							item_name: truncate(firstName, 18),
 							cost_text: startItems.length > 1 ? `+ ${truncate(secondName, 14)}` : "",
 							gold_bar: { value: 0, bar_fill_c: "#888888" },
@@ -423,7 +425,7 @@ export class BestItem extends SingletonAction {
 						const icons = await Promise.all(startItems.slice(0, 3).map((id) => getItemIcon(id)));
 						const names = startItems.slice(0, 3).map((id) => dataDragon.getItemName(id));
 						await a.setImage(composeStartingItemsKey(icons, names, totalCost));
-						await a.setTitle("");
+						await a.setTitle(thin ? "LOW DATA" : "");
 					}
 				}
 				continue;
@@ -533,7 +535,7 @@ export class BestItem extends SingletonAction {
 			if (a.isDial()) {
 				await a.setFeedback({
 					item_icon: itemIcon ?? "",
-					title: displaySlotLabel,
+					title: thin ? { value: `${displaySlotLabel.split("·")[0]}·LOW DATA`, color: "#E67E22" } : { value: displaySlotLabel, color: "#FFD700" },
 					item_name: truncate(itemName, 18),
 					cost_text: costText,
 					gold_bar: {
@@ -544,7 +546,7 @@ export class BestItem extends SingletonAction {
 				});
 			} else {
 				await a.setImage(composeItemKey(itemIcon, itemName, playerGold, itemCost, canAfford, isNextToBuy, owned, build, playerItemIds, displayItemIdx, componentStr));
-				await a.setTitle("");
+				await a.setTitle(thin ? "LOW DATA" : "");
 			}
 		}
 	}

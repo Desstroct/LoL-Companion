@@ -1,6 +1,6 @@
 import streamDeck from "@elgato/streamdeck";
 import { dataDragon } from "./data-dragon";
-import { throttledFetch } from "./lolalytics-throttle";
+import { loadBest, MIN_TRUSTED_GAMES, STATS_TTL } from "./lolalytics";
 import { DiskCache } from "./disk-cache";
 import { compactPaths, type PathData } from "./item-paths";
 import { buildExtras } from "./build-extras";
@@ -18,8 +18,6 @@ const logger = streamDeck.logger.createScope("ItemBuilds");
  * Item IDs within an entry are underscore-separated (e.g. "3161_3047_6699").
  * Entries are NOT pre-sorted — we sort by games played (index 1) or win rate.
  */
-const LOLALYTICS_API = "https://a1.lolalytics.com";
-
 /** Items in a completed build: boots + 5. */
 const BUILD_SIZE = 6;
 /** Games an entry needs before it counts as a well-sampled composition. */
@@ -41,15 +39,21 @@ export interface ItemBuild {
 	style?: "ap" | "ad" | null;
 	/** Share (0-1) of each finished pair of boots on this champion; empty when unknown */
 	boots?: Record<string, number>;
+	/** Too few games of the champion in this lane to rely on the build */
+	thin?: boolean;
 }
+
+type ItemSets = Record<string, [string, number, number][]>;
+
+/** Games holding at least three items: about a third of the champion's games. */
+const threeItemGames = (sets: ItemSets): number => (sets.itemBootSet3 ?? []).reduce((s, [, n]) => s + n, 0);
 
 /**
  * Fetches and caches recommended item builds from Lolalytics.
  */
 export class ItemBuilds {
 	/** Cache: "championAlias:lane" → { data, timestamp } */
-	private readonly CACHE_TTL = 30 * 60 * 1000; // 30 minutes
-	private cache = new DiskCache<ItemBuild>("item-builds.json", this.CACHE_TTL);
+	private cache = new DiskCache<ItemBuild>("item-builds.json", STATS_TTL);
 
 	constructor() {
 		// Auto-invalidate cache when a new patch is detected
@@ -66,89 +70,53 @@ export class ItemBuilds {
 	 * @param lane Lolalytics lane (e.g., "top", "jungle", "middle", "bottom", "support")
 	 * @param style When provided, picks the most-played build of that damage type instead of overall most-played
 	 * @param weakStyle The style is only guessed from the runes: follow it only if it is common on the champion
-	 * @param tier Lolalytics tier param (e.g. "emerald_plus", "gold_plus") — defaults to emerald_plus
 	 */
-	async getBuild(championAlias: string, lane: string, style?: "ap" | "ad", weakStyle = false, tier = "emerald_plus"): Promise<ItemBuild | null> {
+	async getBuild(championAlias: string, lane: string, style?: "ap" | "ad", weakStyle = false): Promise<ItemBuild | null> {
 		const patch = this.getCurrentPatch();
+		const tier = "emerald_plus";
 		const key = style ? `${championAlias}:${lane}:${style}${weakStyle ? "?" : ""}:${tier}:${patch}` : `${championAlias}:${lane}:${tier}:${patch}`;
 		const cached = await this.cache.get(key);
 
 		// A build cached before path or boots data existed is refetched rather than served without it
-		if (cached?.data.paths && cached.data.boots) {
+		if (cached?.data.paths && cached.data.thin !== undefined) {
 			return cached.data;
 		}
 
-		// Try current patch first, then "30" (last 30 days) as fallback
-		// Early in a new patch, Lolalytics may not have enough data
-		const patchesToTry = [patch, "30"];
-
-		for (const p of patchesToTry) {
-			const url = `${LOLALYTICS_API}/mega/?ep=build-itemset&v=1&patch=${p}&c=${championAlias}&lane=${lane}&tier=${tier}&queue=ranked&region=all`;
-
-			const maxRetries = 1;
-
-			for (let attempt = 0; attempt <= maxRetries; attempt++) {
-				try {
-					if (attempt > 0) {
-						await new Promise((r) => setTimeout(r, 1000));
-					}
-
-					logger.debug(`Fetching build (patch=${p}, attempt ${attempt + 1}): ${url}`);
-
-					const response = await throttledFetch(url, { signal: AbortSignal.timeout(10_000) });
-					if (!response.ok) {
-						logger.warn(`Lolalytics API returned ${response.status} for ${championAlias} ${lane} build (patch=${p})`);
-						continue;
-					}
-
-					const json = (await response.json()) as {
-						itemSets?: Record<string, [string, number, number][]>;
-						response?: { valid?: boolean };
-					};
-
-					if (!json?.itemSets) {
-						logger.warn(`Invalid API response for ${championAlias} ${lane} build (patch=${p})`);
-						continue;
-					}
-
-					const followed = style && this.styleShare(json.itemSets, style) >= minStyleShare(weakStyle) ? style : undefined;
-					const build = this.extractBuild(json.itemSets, followed, lane);
-
-					if (!build || build.fullBuild.length === 0) {
-						logger.warn(`Parsed no build data for ${championAlias} ${lane} (patch=${p}, attempt ${attempt + 1})`);
-						continue;
-					}
-
-					build.style = followed ?? null;
-					const extras = await buildExtras.get(championAlias, lane);
-					build.boots = extras?.boots ?? {};
-					// What is really bought first, rather than a guess from the lane and the damage type
-					if (extras && extras.start.length > 0) build.startingItems = extras.start;
-					// The boots of a minority style (AD Kayle) are those of its own composition
-					if (!followed || this.styleShare(json.itemSets, followed) >= 0.5) {
-						build.fullBuild = this.withUsualBoots(build.fullBuild, build.boots);
-					}
-
-					if (p !== patch) {
-						logger.info(`Using patch=${p} fallback for ${championAlias} ${lane} build (current patch has no data)`);
-					}
-					logger.info(
-						`Parsed build for ${championAlias} ${lane}: ` +
-							`start=[${build.startingItems.join(",")}] ` +
-							`build=[${build.fullBuild.join(",")}]`,
-					);
-
-					await this.cache.set(key, build);
-					return build;
-				} catch (e) {
-					logger.error(`Failed to fetch build for ${championAlias} ${lane} (patch=${p}, attempt ${attempt + 1}): ${e}`);
-				}
-			}
+		const best = await loadBest(`items:${championAlias}:${lane}`, patch, `ep=build-itemset&c=${championAlias}&lane=${lane}`, (json: { itemSets?: ItemSets }) =>
+			json?.itemSets && this.extractBuild(json.itemSets, undefined, lane) ? { data: json.itemSets, games: threeItemGames(json.itemSets) * 3 } : null,
+		);
+		if (!best) {
+			logger.error(`No build data for ${championAlias} ${lane}`);
+			return this.cache.fallback(key);
 		}
 
-		logger.error(`All patch attempts failed for ${championAlias} ${lane} build`);
-		const fallback = await this.cache.getRaw(key);
-		return fallback?.data ?? null;
+		const sets = best.data;
+		const followed = style && this.styleShare(sets, style) >= minStyleShare(weakStyle) ? style : undefined;
+		const build = this.extractBuild(sets, followed, lane);
+		if (!build) return this.cache.fallback(key);
+
+		build.style = followed ?? null;
+		const extras = await buildExtras.get(championAlias, lane);
+		build.boots = extras?.boots ?? {};
+		build.thin = (extras?.games || best.games) < MIN_TRUSTED_GAMES;
+		// What is really bought first, rather than a guess from the lane and the damage type
+		if (extras && extras.start.length > 0) build.startingItems = extras.start;
+		// The boots of a minority style (AD Kayle) are those of its own composition
+		if (!followed || this.styleShare(sets, followed) >= 0.5) {
+			build.fullBuild = this.withUsualBoots(build.fullBuild, build.boots);
+		}
+
+		logger.info(
+			`Build for ${championAlias} ${lane} (${best.from}${build.thin ? ", LOW DATA" : ""}): ` +
+				`start=[${build.startingItems.join(",")}] build=[${build.fullBuild.join(",")}]`,
+		);
+		await this.cache.set(key, build, best.timestamp);
+		return build;
+	}
+
+	/** Ask for new data on the next use (keys under `prefix`); the old one stays until it arrives. */
+	markStale(prefix?: string): Promise<void> {
+		return this.cache.markStale(prefix);
 	}
 
 	/** Share (0-1) of the champion's games whose first items are of this damage type. */

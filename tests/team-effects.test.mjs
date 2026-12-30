@@ -61,7 +61,7 @@ test("refine: enemies are read on the candidate's page, allies on the ally's", a
 
 test("refine: only the first 12 are fetched, the rest stays behind", async () => {
   let calls = 0;
-  globalThis.__fetch = async () => { calls++; return { enemy: { jungle: [row("Vi", -9)] } }; };
+  globalThis.__fetch = async () => { calls++; return { enemy: { jungle: [row("Vi", -9)] }, n: 50000 }; };
   const picks = Array.from({ length: 14 }, (_, i) => ({ ...pick("Darius", 60 - i), alias: "x" + i }));
   const out = await teamEffects.refine(picks, "middle", [{ key: K("Vi"), lane: "jungle" }], []);
   assert.equal(calls, 12);

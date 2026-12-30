@@ -14,6 +14,7 @@ A comprehensive League of Legends companion plugin for Elgato Stream Deck and St
 | -------- | ------------- | -------------- |
 | **Game Status** | Shows LoL client state (Lobby, Queue, ChampSelect, InGame) | Key |
 | **LP Tracker** | Current rank, LP, win rate, session gains | Dial: switch queue |
+| **Data Status** | Tells whether the data behind the advice is current and complete; press to prepare your champions before a session, hold to download everything again | Dial: details per source |
 | **Auto Accept** | Automatically accept match ready check | Key toggle |
 
 ### Champion Select

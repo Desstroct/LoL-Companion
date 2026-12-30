@@ -8,6 +8,9 @@ const logger = streamDeck.logger.createScope("DiskCache");
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
 
+/** Expired entries stay this long, to be shown if their source stops answering. */
+const KEEP_EXPIRED_MS = 7 * 24 * 60 * 60 * 1000;
+
 interface CacheEntry<T> {
 	data: T;
 	timestamp: number;
@@ -27,6 +30,10 @@ export class DiskCache<T> {
 	private readonly maxEntries: number;
 	private loaded = false;
 	private loadPromise: Promise<void> | null = null;
+	/** Entries due for a refresh before their TTL (see markStale) */
+	private stale = new Set<string>();
+	/** Old entries served meanwhile because their refresh failed, until this moment */
+	private graceUntil = new Map<string, number>();
 
 	/**
 	 * @param fileName  Name of the cache file (e.g. "champion-stats.json")
@@ -55,18 +62,38 @@ export class DiskCache<T> {
 		await this.ensureLoaded();
 		const entry = this.cache.get(key);
 		if (!entry) return undefined;
-		if (Date.now() - entry.timestamp >= this.ttl) {
-			this.cache.delete(key);
-			this.markDirty();
-			return undefined;
-		}
+		const due = Date.now() - entry.timestamp >= this.ttl || this.stale.has(key);
+		// Kept although due: fallback() needs it if the refresh fails
+		if (due && Date.now() >= (this.graceUntil.get(key) ?? 0)) return undefined;
 		return entry;
+	}
+
+	/** Ask for a refresh of the entries under a key prefix (all by default). The old data stays available through fallback(). */
+	async markStale(prefix = ""): Promise<void> {
+		await this.ensureLoaded();
+		for (const key of this.cache.keys()) {
+			if (!key.startsWith(prefix)) continue;
+			this.stale.add(key);
+			this.graceUntil.delete(key);
+		}
+	}
+
+	/** The refresh failed: serve the old entry, if any, and do not retry before `retryMs`. */
+	async fallback(key: string, retryMs = 5 * 60 * 1000): Promise<T | null> {
+		await this.ensureLoaded();
+		const entry = this.cache.get(key);
+		if (!entry) return null;
+		this.graceUntil.set(key, Date.now() + retryMs);
+		return entry.data;
 	}
 
 	/** Set a cache entry and schedule a disk write. */
 	async set(key: string, data: T, timestamp?: number): Promise<void> {
 		await this.ensureLoaded();
+		this.cache.delete(key); // a refreshed entry goes back to the end of the eviction order
 		this.cache.set(key, { data, timestamp: timestamp ?? Date.now() });
+		this.stale.delete(key);
+		this.graceUntil.delete(key);
 		// Evict oldest entries if over limit
 		if (this.cache.size > this.maxEntries) {
 			const excess = this.cache.size - this.maxEntries;
@@ -114,7 +141,7 @@ export class DiskCache<T> {
 			let loaded = 0;
 			let expired = 0;
 			for (const [key, entry] of entries) {
-				if (now - entry.timestamp < this.ttl) {
+				if (now - entry.timestamp < this.ttl + KEEP_EXPIRED_MS) {
 					this.cache.set(key, entry);
 					loaded++;
 				} else {

@@ -573,7 +573,7 @@ export class AutoRune extends SingletonAction<AutoRuneSettings> {
 				status_text: { value: statusLabel, color: statusColor },
 				rune_name: { value: rune.keystoneName, color: nameColor },
 				// "Best 53.5%·14% play": which page, its win rate, and how many play it
-				rune_info: `${label} ${rune.winRate}%·${rune.pickRate !== undefined ? `${Math.round(rune.pickRate)}% play` : `${gamesStr}g`}`,
+				rune_info: rune.thin ? { value: `LOW DATA·${gamesStr}g`, color: "#E67E22" } : { value: `${label} ${rune.winRate}%·${rune.pickRate !== undefined ? `${Math.round(rune.pickRate)}% play` : `${gamesStr}g`}`, color: "#AAAAAA" },
 				wr_bar: { value: rune.winRate, bar_fill_c: barColor },
 				spell1_icon: spell1Icon ?? "",
 				spell2_icon: spell2Icon ?? "",
@@ -587,7 +587,7 @@ export class AutoRune extends SingletonAction<AutoRuneSettings> {
 				await a.setImage(keystoneImg);
 			}
 			// Which page is shown matters now that a hold switches it
-			await a.setTitle(`${champName}${appliedMark}\n${pageName}\n${mode}`);
+			await a.setTitle(`${champName}${appliedMark}\n${rune.thin ? "LOW DATA" : pageName}\n${mode}`);
 		}
 	}
 

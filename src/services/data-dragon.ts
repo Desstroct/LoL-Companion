@@ -18,6 +18,7 @@ export class DataDragon {
 	/** runeId → CDN-relative icon path (e.g. "perk-images/Styles/...") */
 	private runeIcons: Map<number, string> = new Map();
 	private initialized = false;
+	private initRetry: ReturnType<typeof setTimeout> | undefined;
 	private versionCheckTimer: ReturnType<typeof setInterval> | null = null;
 	/** Listeners notified when the DDragon version changes (patch day). */
 	private versionChangeListeners: Array<(oldVersion: string, newVersion: string) => void> = [];
@@ -51,13 +52,10 @@ export class DataDragon {
 		try {
 			// Get latest version
 			const versions = await this.fetchJson<string[]>(`${DD_BASE}/api/versions.json`);
-			if (versions && versions.length > 0) {
-				this.version = versions[0];
-				logger.info(`Data Dragon version: ${this.version}`);
-			} else {
-				this.version = "15.14.1"; // Fallback
-				logger.warn(`Could not fetch DD version, using fallback ${this.version}`);
-			}
+			// No made-up version: it would load the items of an old patch as if they were current
+			if (!versions?.length) throw new Error("version list unavailable");
+			this.version = versions[0];
+			logger.info(`Data Dragon version: ${this.version}`);
 
 			// Load champion data
 			await this.loadChampions();
@@ -68,13 +66,19 @@ export class DataDragon {
 			// Load rune icon paths (used as CDN fallback for keystone images)
 			await this.loadRunes();
 
+			// Being "ready" with nothing loaded would leave the plugin blind until the next patch
+			if (this.champions.size === 0 || this.items.size === 0 || this.summonerSpells.size === 0) {
+				throw new Error(`incomplete data (${this.champions.size} champions, ${this.items.size} items)`);
+			}
 			this.initialized = true;
 			logger.info(`Data Dragon initialized: ${this.champions.size} champions, ${this.summonerSpells.size} spells, ${this.items.size} items`);
 
 			// Start periodic version check for patch-day refreshes
 			this.startVersionCheck();
 		} catch (e) {
-			logger.error(`Data Dragon init failed: ${e}`);
+			logger.error(`Data Dragon init failed, retrying in 60s: ${e}`);
+			clearTimeout(this.initRetry);
+			this.initRetry = setTimeout(() => void this.init(), 60_000);
 		}
 	}
 
@@ -88,12 +92,14 @@ export class DataDragon {
 		this.versionCheckTimer = setInterval(() => this.checkForNewVersion().catch(() => {}), DataDragon.VERSION_CHECK_INTERVAL);
 	}
 
-	private async checkForNewVersion(): Promise<void> {
+	/** Load the latest version if it is new. Returns the latest version, null when Riot does not answer. */
+	async checkForNewVersion(): Promise<string | null> {
+		if (!this.initialized) await this.init();
 		const versions = await this.fetchJson<string[]>(`${DD_BASE}/api/versions.json`);
-		if (!versions || versions.length === 0) return;
+		if (!versions || versions.length === 0) return null;
 
 		const latest = versions[0];
-		if (latest === this.version) return;
+		if (latest === this.version) return latest;
 
 		logger.info(`New Data Dragon version detected: ${this.version} → ${latest}`);
 
@@ -136,8 +142,8 @@ export class DataDragon {
 			}
 
 			// Verify we got meaningful data before swapping
-			if (tmpChampions.size === 0) {
-				throw new Error("Champion data empty after fetch");
+			if (tmpChampions.size === 0 || tmpItems.size === 0 || tmpSpells.size === 0) {
+				throw new Error("incomplete data after fetch");
 			}
 
 			// Load rune icons into a temporary map (not the live one)
@@ -161,6 +167,12 @@ export class DataDragon {
 			logger.error(`Data Dragon refresh failed, keeping ${oldVersion}: ${e}`);
 			this.version = oldVersion;
 		}
+		return latest;
+	}
+
+	/** How much is loaded: a check that the answer had content, not only that there was one. */
+	counts(): { champions: number; items: number } {
+		return { champions: this.champions.size, items: this.items.size };
 	}
 
 	/**

@@ -63,6 +63,7 @@ import { CoachInsights } from "./actions/coach-insights";
 import { LpTracker } from "./actions/lp-tracker";
 import { SkillOrder } from "./actions/skill-order";
 import { SessionStats } from "./actions/session-stats";
+import { DataStatusAction } from "./actions/data-status";
 import { lcuConnector } from "./services/lcu-connector";
 import { gameMode } from "./services/game-mode";
 import { dataDragon } from "./services/data-dragon";
@@ -153,6 +154,7 @@ streamDeck.actions.registerAction(new CoachInsights());
 streamDeck.actions.registerAction(new LpTracker());
 streamDeck.actions.registerAction(new SkillOrder());
 streamDeck.actions.registerAction(new SessionStats());
+streamDeck.actions.registerAction(new DataStatusAction());
 
 // Connect to Stream Deck and initialize
 streamDeck.connect().then(() => {

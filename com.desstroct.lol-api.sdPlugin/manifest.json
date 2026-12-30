@@ -160,6 +160,31 @@
 			]
 		},
 		{
+			"Name": "Data Status",
+			"UUID": "com.desstroct.lol-api.data-status",
+			"Icon": "imgs/actions/data-status/icon",
+			"Tooltip": "Tells whether the data behind the advice is current and complete. Press to prepare your champions before a session, hold to download everything again.",
+			"PropertyInspectorPath": "ui/data-status.html",
+			"Controllers": [
+				"Keypad",
+				"Encoder"
+			],
+			"Encoder": {
+				"layout": "layouts/data-status.json",
+				"TriggerDescription": {
+					"Rotate": "Details per source",
+					"Push": "Prepare session / hold: download all again",
+					"Touch": "Prepare session"
+				}
+			},
+			"States": [
+				{
+					"Image": "imgs/actions/data-status/key",
+					"TitleAlignment": "middle"
+				}
+			]
+		},
+		{
 			"Name": "Coach Insights",
 			"UUID": "com.desstroct.lol-api.coach-insights",
 			"Icon": "imgs/actions/coach-insights/icon",

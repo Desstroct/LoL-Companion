@@ -85,6 +85,7 @@ export class PlayerProfile {
 	private bonusByKey = new Map<string, PersonalBonus>();
 	private insights: CoachInsight[] = [];
 	private enemyRecords = new Map<string, EnemyRecord>();
+	private mains: string[] = [];
 	private fetchedAt = 0;
 	private version = 0;
 	private refreshPromise: Promise<void> | null = null;
@@ -124,10 +125,17 @@ export class PlayerProfile {
 		return this.enemyRecords;
 	}
 
+	/** Champions you are most likely to play (DDragon keys): recent games first, then mastery. */
+	getMainChampions(count: number): string[] {
+		this.refreshIfStale();
+		return this.mains.slice(0, count);
+	}
+
 	/** Clear cached data (e.g. on LCU disconnect). */
 	invalidate(): void {
 		this.bonusByKey = new Map();
 		this.insights = [];
+		this.mains = [];
 		this.enemyRecords = new Map();
 		this.fetchedAt = 0;
 	}
@@ -176,6 +184,10 @@ export class PlayerProfile {
 			if (p.stats?.win) entry.recentWins++;
 			perChamp.set(key, entry);
 		}
+
+		this.mains = [...perChamp.entries()]
+			.sort(([, a], [, b]) => b.recentGames - a.recentGames || b.masteryPoints - a.masteryPoints)
+			.map(([key]) => key);
 
 		// Compute bonuses
 		const map = new Map<string, PersonalBonus>();
