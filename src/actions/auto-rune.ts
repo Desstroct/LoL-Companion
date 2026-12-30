@@ -27,6 +27,7 @@ import { getRuneIcon, getSpellIconById } from "../services/lol-icons";
 import { getChampionSpells } from "../services/spell-data";
 import { buildExtras } from "../services/build-extras";
 import { decideLane, toLane, LaneLog, LANE_LABEL, type MyLane } from "../services/my-lane";
+import { openDial, showDial } from "../services/dial-image";
 
 const logger = streamDeck.logger.createScope("AutoRune");
 
@@ -144,8 +145,9 @@ export class AutoRune extends SingletonAction<AutoRuneSettings> {
 		const role = roleLabel(ev.payload.settings);
 		const mode = ev.payload.settings.autoApply ? "Auto" : "Manual";
 		if (ev.action.isDial()) {
-			ev.action.setFeedbackLayout("layouts/auto-rune.json");
-			return ev.action.setFeedback({
+			openDial(ev.action);
+			ev.action.setFeedbackLayout("layouts/canvas.json");
+			return showDial(ev.action, "auto-rune", {
 				title: `${mode} Rune · ${role}`,
 				status_text: "",
 				rune_name: "Waiting...",
@@ -257,7 +259,7 @@ export class AutoRune extends SingletonAction<AutoRuneSettings> {
 		if (!lcuConnector.isConnected()) {
 			for (const a of this.actions) {
 				if (a.isDial()) {
-					await a.setFeedback({ keystone_icon: "", title: "Auto Rune", rune_name: "Offline", rune_info: "", wr_bar: { value: 0 } });
+					await showDial(a, "auto-rune", { keystone_icon: "", title: "Auto Rune", rune_name: "Offline", rune_info: "", wr_bar: { value: 0 } });
 				} else {
 					await showText(a, "Runes\nOffline");
 				}
@@ -269,7 +271,7 @@ export class AutoRune extends SingletonAction<AutoRuneSettings> {
 		if (gameMode.isArena()) {
 			for (const a of this.actions) {
 				if (a.isDial()) {
-					await a.setFeedback({ keystone_icon: "", title: "Auto Rune", rune_name: "N/A in Arena", rune_info: "", wr_bar: { value: 0 } });
+					await showDial(a, "auto-rune", { keystone_icon: "", title: "Auto Rune", rune_name: "N/A in Arena", rune_info: "", wr_bar: { value: 0 } });
 				} else {
 					await showText(a, "Runes\nN/A Arena");
 				}
@@ -298,7 +300,7 @@ export class AutoRune extends SingletonAction<AutoRuneSettings> {
 					const role = roleLabel(s);
 					const mode = s.autoApply ? "Auto" : "Manual";
 					if (a.isDial()) {
-						await a.setFeedback({
+						await showDial(a, "auto-rune", {
 							keystone_icon: "",
 							title: { value: `${mode} Rune · ${role}`, color: "#9B59B6" },
 							status_text: "",
@@ -390,7 +392,7 @@ export class AutoRune extends SingletonAction<AutoRuneSettings> {
 			// No lane, no runes: those of a guessed lane would look just as sure
 			const message = lane === "" ? "Set role" : "Searching...";
 			if (a.isDial()) {
-				await a.setFeedback({
+				await showDial(a, "auto-rune", {
 					keystone_icon: "", spell1_icon: "", spell2_icon: "",
 					title: { value: champ.name, color: "#9B59B6" },
 					status_text: "",
@@ -474,7 +476,7 @@ export class AutoRune extends SingletonAction<AutoRuneSettings> {
 
 		if (!rune) {
 			if (a.isDial()) {
-				await a.setFeedback({
+				await showDial(a, "auto-rune", {
 					keystone_icon: "",
 					title: { value: champName, color: "#9B59B6" },
 					status_text: "",
@@ -507,9 +509,7 @@ export class AutoRune extends SingletonAction<AutoRuneSettings> {
 			spellIds[1] ? getSpellIconById(spellIds[1]) : Promise.resolve(null),
 		]);
 
-		// The title is 88 px wide: "Aurel…·MID"
-		const maxChamp = lane ? 7 : 10;
-		const shortChamp = (champName.length > maxChamp ? champName.slice(0, maxChamp - 1) + "…" : champName) + (lane ? `·${LANE_LABEL[lane]}` : "");
+		const shortChamp = champName + (lane ? `·${LANE_LABEL[lane]}` : "");
 
 		if (a.isDial()) {
 			// Dial title + rune name turn green when applied for clear visual feedback
@@ -527,7 +527,7 @@ export class AutoRune extends SingletonAction<AutoRuneSettings> {
 				statusColor = rune.edge === "real" ? GREEN : "#888888";
 			}
 
-			await a.setFeedback({
+			await showDial(a, "auto-rune", {
 				keystone_icon: keystoneImg ?? "",
 				title: { value: shortChamp, color: titleColor },
 				status_text: { value: statusLabel, color: statusColor },

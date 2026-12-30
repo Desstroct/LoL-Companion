@@ -17,6 +17,7 @@ import { lcuApi } from "../services/lcu-api";
 import { summarizeForm, formatForm, formColor } from "../services/match-form";
 import { dataDragon } from "../services/data-dragon";
 import { getChampionIconByKey } from "../services/lol-icons";
+import { openDial, showDial } from "../services/dial-image";
 
 const logger = streamDeck.logger.createScope("LobbyScan");
 
@@ -86,9 +87,10 @@ export class LobbyScannerAction extends SingletonAction<LobbyScannerSettings> {
 		const label = slotLabel(slot);
 		this.startPolling();
 		if (ev.action.isDial()) {
-			ev.action.setFeedbackLayout("layouts/lobby-scanner.json");
+			openDial(ev.action);
+			ev.action.setFeedbackLayout("layouts/canvas.json");
 			this.getDialSlot(ev.action.id, slot);
-			return ev.action.setFeedback({
+			return showDial(ev.action, "lobby-scanner", {
 				title: `${team} ${label}`,
 				champion: "Waiting...",
 				rank: "",
@@ -152,7 +154,7 @@ export class LobbyScannerAction extends SingletonAction<LobbyScannerSettings> {
 		if (!lcuConnector.isConnected()) {
 			for (const a of this.actions) {
 				if (a.isDial()) {
-					await a.setFeedback({ champ_icon: "", title: "Lobby Scan", champion: "Offline", rank: "", wr_text: "", wr_bar: { value: 0 } });
+					await showDial(a, "lobby-scanner", { champ_icon: "", title: "Lobby Scan", champion: "Offline", rank: "", wr_text: "", wr_bar: { value: 0 } });
 				} else {
 					await showText(a, "Lobby\nOffline");
 				}
@@ -169,7 +171,7 @@ export class LobbyScannerAction extends SingletonAction<LobbyScannerSettings> {
 					const slot = ds.currentSlot;
 					const team = slot <= 5 ? "Ally" : "Enemy";
 					const label = slotLabel(slot);
-					await a.setFeedback({
+					await showDial(a, "lobby-scanner", {
 						champ_icon: "",
 						title: `${team} ${label}`,
 						champion: "Waiting...",
@@ -288,7 +290,7 @@ export class LobbyScannerAction extends SingletonAction<LobbyScannerSettings> {
 
 			if (!player) {
 				if (a.isDial()) {
-					await a.setFeedback({
+					await showDial(a, "lobby-scanner", {
 						champ_icon: "",
 						title: `${teamLabel} ${slotLabel}`,
 						champion: "No data",
@@ -395,7 +397,7 @@ export class LobbyScannerAction extends SingletonAction<LobbyScannerSettings> {
 				const m2 = topChamps[1] ? iconMap.get(String(topChamps[1].championId)) ?? "" : "";
 				const m3 = topChamps[2] ? iconMap.get(String(topChamps[2].championId)) ?? "" : "";
 
-				await a.setFeedback({
+				await showDial(a, "lobby-scanner", {
 					champ_icon: champIcon ?? "",
 					m1_icon: m1,
 					m2_icon: m2,

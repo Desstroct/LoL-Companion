@@ -18,6 +18,7 @@ import ts from "typescript";
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const BASE = fs.mkdtempSync(path.join(os.tmpdir(), "lolc-tests-"));
 let counter = 0;
+const DIAL_FIELDS = "export const openDial = () => {}; export const showDial = (a, view, fields) => a.setFeedback(fields);";
 
 const IMPORT_RE = /^import\s+([\s\S]*?)\s+from\s+["']([^"']+)["'];?\s*$/gm;
 
@@ -32,6 +33,8 @@ function compile(srcAbs, stubs, dir, done) {
 
   js = js.replace(IMPORT_RE, (whole, clause, spec) => {
     const name = spec.startsWith(".") ? path.basename(spec) : spec;
+    // The drawing of the dials is tested on its own: actions show the fields they send
+    if (name === "dial-image" && stubs[name] === undefined) stubs = { ...stubs, [name]: DIAL_FIELDS };
     if (stubs[name] !== undefined) {
       const stubFile = path.join(dir, `stub-${name.replace(/[^\w.-]/g, "_")}-${counter++}.mjs`);
       fs.writeFileSync(stubFile, typeof stubs[name] === "function" ? stubs[name]() : stubs[name]);

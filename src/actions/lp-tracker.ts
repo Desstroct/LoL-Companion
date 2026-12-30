@@ -16,6 +16,7 @@ import { readFile, writeFile, mkdir } from "node:fs/promises";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { tierToAbsoluteLp } from "../services/rank-utils";
+import { openDial, showDial } from "../services/dial-image";
 
 const logger = streamDeck.logger.createScope("LpTracker");
 
@@ -131,8 +132,9 @@ export class LpTracker extends SingletonAction<LpTrackerSettings> {
 		if (q && q in QUEUE_SETTING_INDEX) state.queueIndex = QUEUE_SETTING_INDEX[q];
 		this.startPolling();
 		if (ev.action.isDial()) {
-			ev.action.setFeedbackLayout("layouts/lp-tracker.json");
-			return ev.action.setFeedback({
+			openDial(ev.action);
+			ev.action.setFeedbackLayout("layouts/canvas.json");
+			return showDial(ev.action, "lp-tracker", {
 				rank_text: "LP Tracker",
 				lp_text: "",
 				winrate_text: "Connecting...",
@@ -190,7 +192,7 @@ export class LpTracker extends SingletonAction<LpTrackerSettings> {
 		if (!lcuConnector.isConnected()) {
 			for (const a of this.actions) {
 				if (a.isDial()) {
-					await a.setFeedback({
+					await showDial(a, "lp-tracker", {
 						rank_icon: "",
 						rank_text: "Offline",
 						lp_text: "",
@@ -209,7 +211,7 @@ export class LpTracker extends SingletonAction<LpTrackerSettings> {
 		if (!ranked) {
 			for (const a of this.actions) {
 				if (a.isDial()) {
-					await a.setFeedback({
+					await showDial(a, "lp-tracker", {
 						rank_icon: "",
 						rank_text: "No Data",
 						lp_text: "",
@@ -232,7 +234,7 @@ export class LpTracker extends SingletonAction<LpTrackerSettings> {
 			if (!entry || !entry.tier || entry.tier === "" || entry.tier === "NONE") {
 				const qLabel = QUEUE_LABELS[queueKey] ?? queueKey;
 				if (a.isDial()) {
-					await a.setFeedback({
+					await showDial(a, "lp-tracker", {
 						rank_icon: "",
 						rank_text: qLabel,
 						lp_text: "Unranked",
@@ -297,7 +299,7 @@ export class LpTracker extends SingletonAction<LpTrackerSettings> {
 
 			if (a.isDial()) {
 				const lpBarValue = Math.min(100, lp);
-				await a.setFeedback({
+				await showDial(a, "lp-tracker", {
 					rank_icon: emblemIcon ?? "",
 					rank_text: `${tierLabel} ${div}`,
 					lp_text: `${lp} LP`,

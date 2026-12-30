@@ -15,6 +15,7 @@ import { laneRecords } from "../services/lane-records";
 import { numPref } from "../services/prefs";
 import { gameMode } from "../services/game-mode";
 import { brake, FREE_PHASES, lossesInARow, type CoachInsight } from "../services/insights";
+import { openDial, showDial } from "../services/dial-image";
 
 /** Colours of the insights (dial) to the ones of the keys. */
 const KEY_COLOR: Record<string, string> = { "#2ECC71": KEY.good, "#E74C3C": KEY.bad, "#FF9F2E": KEY.caution, "#F1C40F": KEY.even };
@@ -43,8 +44,9 @@ export class CoachInsights extends SingletonAction {
 	override onWillAppear(ev: WillAppearEvent): void | Promise<void> {
 		this.startPolling();
 		if (ev.action.isDial()) {
-			ev.action.setFeedbackLayout("layouts/coach-insights.json");
-			return ev.action.setFeedback({
+			openDial(ev.action);
+			ev.action.setFeedbackLayout("layouts/canvas.json");
+			return showDial(ev.action, "coach-insights", {
 				title: "COACH",
 				insight_label: "",
 				insight_value: "Loading...",
@@ -129,7 +131,7 @@ export class CoachInsights extends SingletonAction {
 			for (const a of this.actions) {
 				this.lastDisplay.set(a.id, "");
 				if (a.isDial()) {
-					await a.setFeedback({ title: "COACH", insight_label: "", insight_value: "Offline", insight_detail: "", page_text: "" });
+					await showDial(a, "coach-insights", { title: "COACH", insight_label: "", insight_value: "Offline", insight_detail: "", page_text: "" });
 				} else {
 					await showText(a, "Coach\nOffline");
 				}
@@ -143,7 +145,7 @@ export class CoachInsights extends SingletonAction {
 			for (const a of this.actions) {
 				this.lastDisplay.set(a.id, "");
 				if (a.isDial()) {
-					await a.setFeedback({ title: "COACH", insight_label: "", insight_value: "Analyzing...", insight_detail: "Play more SR games", page_text: "" });
+					await showDial(a, "coach-insights", { title: "COACH", insight_label: "", insight_value: "Analyzing...", insight_detail: "Play more SR games", page_text: "" });
 				} else {
 					await showText(a, "Coach\n...");
 				}
@@ -159,7 +161,7 @@ export class CoachInsights extends SingletonAction {
 			this.lastDisplay.set(a.id, displayKey);
 
 			if (a.isDial()) {
-				await a.setFeedback({
+				await showDial(a, "coach-insights", {
 					title: "COACH",
 					insight_label: ins.label,
 					insight_value: { value: ins.value, color: ins.color },

@@ -10,6 +10,7 @@ import { KEY, photoKey, showKey, showText } from "../services/key-image";
 import { getChampionIconByName } from "../services/lol-icons";
 import { numPref } from "../services/prefs";
 import { formatGold } from "../services/gold";
+import { openDial, showDial } from "../services/dial-image";
 
 const logger = streamDeck.logger.createScope("DeathTimer");
 
@@ -32,8 +33,9 @@ export class DeathTimer extends SingletonAction {
 	override onWillAppear(ev: WillAppearEvent): void | Promise<void> {
 		this.startPolling();
 		if (ev.action.isDial()) {
-			ev.action.setFeedbackLayout("layouts/death-timer.json");
-			return ev.action.setFeedback({
+			openDial(ev.action);
+			ev.action.setFeedbackLayout("layouts/canvas.json");
+			return showDial(ev.action, "death-timer", {
 				champ_icon: "",
 				status_text: "Death Timer",
 				timer_text: "Waiting...",
@@ -69,7 +71,7 @@ export class DeathTimer extends SingletonAction {
 			for (const a of this.actions) {
 				this.lastDeadMap.set(a.id, false);
 				if (a.isDial()) {
-					await a.setFeedback({
+					await showDial(a, "death-timer", {
 						champ_icon: "",
 						status_text: "Death Timer",
 						timer_text: "No game",
@@ -87,7 +89,7 @@ export class DeathTimer extends SingletonAction {
 		if (!me) {
 			for (const a of this.actions) {
 				if (a.isDial()) {
-					await a.setFeedback({ status_text: "?", timer_text: "", respawn_bar: { value: 0 } });
+					await showDial(a, "death-timer", { status_text: "?", timer_text: "", respawn_bar: { value: 0 } });
 				} else {
 					await showText(a, "Death\n?");
 				}
@@ -110,7 +112,7 @@ export class DeathTimer extends SingletonAction {
 			for (const a of this.actions) {
 				this.lastDeadMap.set(a.id, true);
 				if (a.isDial()) {
-					await a.setFeedback({
+					await showDial(a, "death-timer", {
 						champ_icon: champIcon ?? "",
 						status_text: canShop ? { value: `🛒 ${goldStr}`, color: "#FFD700" } : "💀 DEAD",
 						timer_text: `${respawnSec}s`,
@@ -127,7 +129,7 @@ export class DeathTimer extends SingletonAction {
 				const wasJustDead = this.lastDeadMap.get(a.id) ?? false;
 				this.lastDeadMap.set(a.id, false);
 				if (a.isDial()) {
-					await a.setFeedback({
+					await showDial(a, "death-timer", {
 						champ_icon: champIcon ?? "",
 						status_text: wasJustDead ? "RESPAWNED!" : `Alive · Lv${me.level}`,
 						timer_text: kdaText,

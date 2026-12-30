@@ -22,11 +22,13 @@ export const KEY = {
 } as const;
 
 const S = 144;
-const BG = "#08090C";
-const TRACK = "#2A2F38";
+export const BG = "#08090C";
+export const TRACK = "#2A2F38";
 const MAC = process.platform === "darwin";
 /** Narrow fonts that come with the system. Never a list, see above. */
 const FONT = `font-family="${MAC ? "Arial Narrow" : "Bahnschrift Condensed"}" font-weight="600"`;
+/** Details next to a white line. */
+export const SIDE_GREY = "#D5DAE2";
 const MIN_SIZE = 17;
 
 /** Widths of the characters, in hundredths of the size, measured in a browser. Qt draws Bahnschrift narrower. */
@@ -35,7 +37,7 @@ const WIDTHS: Record<string, number> = {"0":48,"1":30,"2":46,"3":46,"4":50,"5":4
 const escapeXml = (s: string): string => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
 /** Width of a text at 1 px. Arial Narrow is up to 10% wider on capitals than the measured font. */
-function widthOf(text: string): number {
+export function widthOf(text: string): number {
 	let w = 0;
 	for (const c of text) w += WIDTHS[c] ?? 60;
 	return (w / 100) * (MAC ? 1.1 : 0.88);
@@ -44,17 +46,17 @@ function widthOf(text: string): number {
 const fit = (text: string, max: number, width: number): number => Math.min(max, Math.floor((width / Math.max(0.1, widthOf(text))) * 2) / 2);
 
 /** A name that stays readable on a key: "Nunu", "Twisted Fate", else its beginning. */
-export function shortName(name: string, width = 126): string {
+export function shortName(name: string, width = 126, min = MIN_SIZE): string {
 	let out = name.split(" & ")[0];
-	if (fit(out, 99, width) >= MIN_SIZE) return out;
+	if (fit(out, 99, width) >= min) return out;
 	const [first, second] = out.split(" ");
-	if (second?.length > 3 && fit(`${first} ${second[0]}.`, 99, width) >= MIN_SIZE) return `${first} ${second[0]}.`;
-	while (out.length > 1 && fit(`${out}…`, 99, width) < MIN_SIZE) out = out.slice(0, -1);
+	if (second?.length > 3 && fit(`${first} ${second[0]}.`, 99, width) >= min) return `${first} ${second[0]}.`;
+	while (out.length > 1 && fit(`${out}…`, 99, width) < min) out = out.slice(0, -1);
 	return `${out.trimEnd()}…`;
 }
 
-function line(text: string, x: number, y: number, max: number, width: number, color: string, anchor: "start" | "end" = "start"): string {
-	const t = shortName(text, width);
+export function textAt(text: string, x: number, y: number, max: number, width: number, color: string, anchor: "start" | "end" = "start", min = MIN_SIZE): string {
+	const t = shortName(text, width, min);
 	return `<text x="${x}" y="${y}" font-size="${fit(t, max, width)}" fill="${color}" text-anchor="${anchor}" ${FONT}>${escapeXml(t)}</text>`;
 }
 
@@ -72,11 +74,12 @@ const SIGNS = {
 	tap: (c: string) => `<circle cx="10" cy="10" r="8" fill="none" stroke="${c}" stroke-width="2.8"/><circle cx="10" cy="10" r="3.4" fill="${c}"/>`,
 };
 
-const image = (href: string, x: number, y: number, size: number, dim = false): string =>
+export const image = (href: string, x: number, y: number, size: number, dim = false): string =>
 	`<image href="${href}" x="${x}" y="${y}" width="${size}" height="${size}"${dim ? ' opacity="0.4"' : ""}/>`;
 
-function toUri(content: string): string {
-	const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${S}" height="${S}" viewBox="0 0 ${S} ${S}"><rect width="${S}" height="${S}" fill="${BG}"/>${content}</svg>`;
+/** A drawing on the dark background, as the Stream Deck takes it. */
+export function svgUri(content: string, width = S, height = S): string {
+	const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}"><rect width="${width}" height="${height}" fill="${BG}"/>${content}</svg>`;
 	return `data:image/svg+xml;base64,${Buffer.from(svg).toString("base64")}`;
 }
 
@@ -121,16 +124,16 @@ export function photoKey(k: PhotoKey): string {
 	} else if (k.small) {
 		foot = k.small.filter((p): p is string => !!p).slice(0, 3).map((p, i) => image(p, 10 + i * 40, 102, 34)).join("");
 	} else if (k.name) {
-		foot = line(k.name, 9, 129, k.aside ? 29 : 34, k.aside ? 78 : 126, k.nameColor ?? KEY.even) + (k.aside ? line(k.aside.text, 135, 129, 29, 42, k.aside.color, "end") : "");
+		foot = textAt(k.name, 9, 129, k.aside ? 29 : 34, k.aside ? 78 : 126, k.nameColor ?? KEY.even) + (k.aside ? textAt(k.aside.text, 135, 129, 29, 42, k.aside.color, "end") : "");
 	}
-	return toUri(`${picture}<path d="M92 0h5L71 92h-5z" fill="${k.color}"/>${k.big ? figure(k.big) : sign}${line(k.word, 10, 68, 21, 58.5, k.wordColor ?? k.color)}${foot}`);
+	return svgUri(`${picture}<path d="M92 0h5L71 92h-5z" fill="${k.color}"/>${k.big ? figure(k.big) : sign}${textAt(k.word, 10, 68, 21, 58.5, k.wordColor ?? k.color)}${foot}`);
 }
 
 /** A key without a picture: small title, one big word or number, one detail (or letters, one of them lit). */
 export function textKey({ head, main, sub, color, subColor, letters }: { head: string; main: string; sub: string; color: string; subColor?: string; letters?: string[] }): string {
-	const foot = letters ? letters.map((l, i) => line(l, 10 + i * 34, 129, 27, 30, l === main ? KEY.even : KEY.quiet)).join("")
-		: sub ? line(sub, 10, 129, 27, 124, subColor ?? "#D5DAE2") : "";
-	return toUri(`<path d="M15 14h5l-5 18h-5z" fill="${color}"/>${line(head, 26, 31, 21, 108, KEY.quiet)}${line(main, 9, main.length === 1 ? 90 : 88, main.length === 1 ? 66 : 54, 126, KEY.even)}${foot}`);
+	const foot = letters ? letters.map((l, i) => textAt(l, 10 + i * 34, 129, 27, 30, l === main ? KEY.even : KEY.quiet)).join("")
+		: sub ? textAt(sub, 10, 129, 27, 124, subColor ?? SIDE_GREY) : "";
+	return svgUri(`<path d="M15 14h5l-5 18h-5z" fill="${color}"/>${textAt(head, 26, 31, 21, 108, KEY.quiet)}${textAt(main, 9, main.length === 1 ? 90 : 88, main.length === 1 ? 66 : 54, 126, KEY.even)}${foot}`);
 }
 
 interface KeySurface {

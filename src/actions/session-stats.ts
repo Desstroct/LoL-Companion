@@ -22,6 +22,7 @@ import { numPref } from "../services/prefs";
 import { HoldDetector } from "../services/hold";
 import { FREE_PHASES } from "../services/insights";
 import { gameMode } from "../services/game-mode";
+import { openDial, showDial } from "../services/dial-image";
 
 const logger = streamDeck.logger.createScope("SessionStats");
 
@@ -102,8 +103,9 @@ export class SessionStats extends SingletonAction<SessionStatsSettings> {
 		if (q && q in QUEUE_SETTING_INDEX) state.queueIndex = QUEUE_SETTING_INDEX[q];
 		this.startPolling();
 		if (ev.action.isDial()) {
-			ev.action.setFeedbackLayout("layouts/session-stats.json");
-			return ev.action.setFeedback({
+			openDial(ev.action);
+			ev.action.setFeedbackLayout("layouts/canvas.json");
+			return showDial(ev.action, "session-stats", {
 				title: "Session Stats",
 				record_text: "",
 				lp_text: "Loading...",
@@ -212,7 +214,7 @@ export class SessionStats extends SingletonAction<SessionStatsSettings> {
 		if (!lcuConnector.isConnected()) {
 			for (const a of this.actions) {
 				if (a.isDial()) {
-					await a.setFeedback({
+					await showDial(a, "session-stats", {
 						title: "Session Stats",
 						record_text: "",
 						lp_text: "Offline",
@@ -235,7 +237,7 @@ export class SessionStats extends SingletonAction<SessionStatsSettings> {
 		if (!ranked) {
 			for (const a of this.actions) {
 				if (a.isDial()) {
-					await a.setFeedback({ title: "Session Stats", record_text: "", lp_text: "No Data", streak_text: "", winrate_bar: { value: 0 } });
+					await showDial(a, "session-stats", { title: "Session Stats", record_text: "", lp_text: "No Data", streak_text: "", winrate_bar: { value: 0 } });
 				} else {
 					await showText(a, "Session\nNo Data");
 				}
@@ -254,7 +256,7 @@ export class SessionStats extends SingletonAction<SessionStatsSettings> {
 
 			if (!entry || !entry.tier || entry.tier === "" || entry.tier === "NONE") {
 				if (a.isDial()) {
-					await a.setFeedback({ title: qLabel, record_text: "", lp_text: "Unranked", streak_text: "", winrate_bar: { value: 0 } });
+					await showDial(a, "session-stats", { title: qLabel, record_text: "", lp_text: "Unranked", streak_text: "", winrate_bar: { value: 0 } });
 				} else {
 					await showText(a, `${qLabel}\nUnranked`);
 				}
@@ -317,7 +319,7 @@ export class SessionStats extends SingletonAction<SessionStatsSettings> {
 
 			const streakColor = streak > 0 ? GREEN : streak < 0 ? RED : "#888888";
 			if (a.isDial()) {
-				await a.setFeedback({
+				await showDial(a, "session-stats", {
 					title: `${qLabel} · ${tierLabel} ${entry.division}`,
 					record_text: totalGames > 0
 						? `${sessionWins}W ${sessionLosses}L (${sessionWR}%)`

@@ -11,6 +11,7 @@ import { getChampionIconByName } from "../services/lol-icons";
 import { numPref } from "../services/prefs";
 import { formatGold } from "../services/gold";
 import { toLane } from "../services/my-lane";
+import { openDial, showDial } from "../services/dial-image";
 
 const logger = streamDeck.logger.createScope("KdaTracker");
 
@@ -27,8 +28,9 @@ export class KdaTracker extends SingletonAction {
 	override onWillAppear(ev: WillAppearEvent): void | Promise<void> {
 		this.startPolling();
 		if (ev.action.isDial()) {
-			ev.action.setFeedbackLayout("layouts/kda-tracker.json");
-			return ev.action.setFeedback({
+			openDial(ev.action);
+			ev.action.setFeedbackLayout("layouts/canvas.json");
+			return showDial(ev.action, "kda-tracker", {
 				kda_line: "- / - / -",
 				cs_line: "",
 				gold_text: "",
@@ -62,7 +64,7 @@ export class KdaTracker extends SingletonAction {
 		if (!allData) {
 			for (const a of this.actions) {
 				if (a.isDial()) {
-					await a.setFeedback({
+					await showDial(a, "kda-tracker", {
 						champ_icon: "",
 						kda_line: "- / - / -",
 						cs_line: "No game",
@@ -82,7 +84,7 @@ export class KdaTracker extends SingletonAction {
 		if (!me) {
 			for (const a of this.actions) {
 				if (a.isDial()) {
-					await a.setFeedback({ kda_line: "???", cs_line: "", gold_text: "", kda_bar: { value: 0 }, ratio_text: "" });
+					await showDial(a, "kda-tracker", { kda_line: "???", cs_line: "", gold_text: "", kda_bar: { value: 0 }, ratio_text: "" });
 				} else {
 					await showText(a, "KDA\n?");
 				}
@@ -135,7 +137,7 @@ export class KdaTracker extends SingletonAction {
 
 		for (const a of this.actions) {
 			if (a.isDial()) {
-				await a.setFeedback({
+				await showDial(a, "kda-tracker", {
 					champ_icon: champIcon ?? "",
 					kda_line: kdaLine,
 					cs_line: { value: csLine, color: csColor },

@@ -14,6 +14,7 @@ import { numPref } from "../services/prefs";
 import { formatGold } from "../services/gold";
 import { toLane } from "../services/my-lane";
 import { duelRecord, formatDuel, isFed, type DuelRecord } from "../services/lane-events";
+import { openDial, showDial } from "../services/dial-image";
 
 const logger = streamDeck.logger.createScope("LaneIntel");
 
@@ -44,8 +45,9 @@ export class LaneIntel extends SingletonAction {
 	override onWillAppear(ev: WillAppearEvent): void | Promise<void> {
 		this.startPolling();
 		if (ev.action.isDial()) {
-			ev.action.setFeedbackLayout("layouts/lane-intel.json");
-			return ev.action.setFeedback({
+			openDial(ev.action);
+			ev.action.setFeedbackLayout("layouts/canvas.json");
+			return showDial(ev.action, "lane-intel", {
 				champ_icon: "",
 				title: "LANE INTEL",
 				level_text: "Waiting...",
@@ -83,7 +85,7 @@ export class LaneIntel extends SingletonAction {
 		for (const a of this.actions) {
 			this.lastDisplay.set(a.id, "");
 			if (a.isDial()) {
-				await a.setFeedback({
+				await showDial(a, "lane-intel", {
 					champ_icon: "",
 					title: "LANE INTEL",
 					level_text: level,
@@ -187,7 +189,7 @@ export class LaneIntel extends SingletonAction {
 			this.lastDisplay.set(a.id, displayKey);
 
 			if (a.isDial()) {
-				await a.setFeedback({
+				await showDial(a, "lane-intel", {
 					champ_icon: icon ?? "",
 					// With a duel on record the name is shortened to make room: "VS ZED 1-2"
 					title: duelStr

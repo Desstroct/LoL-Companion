@@ -30,6 +30,7 @@ import { championStats } from "../services/champion-stats";
 import { countItems, itemProgress, startedFirst, type ItemInfoOf } from "../services/item-progress";
 import { detectBuildStyle } from "../services/build-style";
 import { decideLane, laneMemory, toLane, LaneLog } from "../services/my-lane";
+import { openDial, showDial } from "../services/dial-image";
 
 const logger = streamDeck.logger.createScope("BestItem");
 
@@ -85,8 +86,9 @@ export class BestItem extends SingletonAction {
 	override onWillAppear(ev: WillAppearEvent): void | Promise<void> {
 		this.startPolling();
 		if (ev.action.isDial()) {
-			ev.action.setFeedbackLayout("layouts/best-item.json");
-			return ev.action.setFeedback({
+			openDial(ev.action);
+			ev.action.setFeedbackLayout("layouts/canvas.json");
+			return showDial(ev.action, "best-item", {
 				title: "BEST ITEM",
 				item_name: "Waiting...",
 				cost_text: "",
@@ -207,7 +209,7 @@ export class BestItem extends SingletonAction {
 	private async showMessage(text: string, hint: string, keyTitle: string): Promise<void> {
 		for (const a of this.actions) {
 			if (a.isDial()) {
-				await a.setFeedback({ item_icon: "", title: { value: "BEST ITEM", color: "#FFD700" }, item_name: text, cost_text: "", gold_bar: { value: 0 }, status_text: hint });
+				await showDial(a, "best-item", { item_icon: "", part_icon: "", title: { value: "BEST ITEM", color: "#FFD700" }, item_name: text, cost_text: "", gold_bar: { value: 0 }, status_text: hint });
 			} else {
 				await showText(a, keyTitle);
 			}
@@ -235,8 +237,9 @@ export class BestItem extends SingletonAction {
 
 			for (const a of this.actions) {
 				if (a.isDial()) {
-					await a.setFeedback({
+					await showDial(a, "best-item", {
 						item_icon: "",
+						part_icon: "",
 						title: "BEST ITEM",
 						item_name: "No game",
 						cost_text: "",
@@ -256,7 +259,7 @@ export class BestItem extends SingletonAction {
 		if (!me) {
 			for (const a of this.actions) {
 				if (a.isDial()) {
-					await a.setFeedback({ item_name: "Player?", cost_text: "", status_text: "" });
+					await showDial(a, "best-item", { item_name: "Player?", cost_text: "", status_text: "" });
 				} else {
 					await showText(a, "Best Item\n?");
 				}
@@ -363,7 +366,7 @@ export class BestItem extends SingletonAction {
 					// Only show "Loading..." when there is nothing to display yet
 					if (!state.currentBuild) {
 						if (a.isDial()) {
-							await a.setFeedback({ item_icon: "", item_name: "Loading build...", cost_text: "", status_text: "" });
+							await showDial(a, "best-item", { item_icon: "", part_icon: "", item_name: "Loading build...", cost_text: "", status_text: "" });
 						} else {
 							await showText(a, "Best Item\nLoading...");
 						}
@@ -391,7 +394,7 @@ export class BestItem extends SingletonAction {
 							// Only show "No data" if there is no fallback build to render
 							if (!state.currentBuild) {
 								if (a.isDial()) {
-									await a.setFeedback({ item_name: "No data", cost_text: "", status_text: "" });
+									await showDial(a, "best-item", { item_name: "No data", cost_text: "", status_text: "" });
 								} else {
 									await showText(a, "Best Item\nNo data");
 								}
@@ -482,8 +485,9 @@ export class BestItem extends SingletonAction {
 					const totalCost = startItems.reduce((sum, id) => sum + dataDragon.getItemCost(id), 0);
 					if (a.isDial()) {
 						const secondName = startItems.length > 1 ? dataDragon.getItemName(startItems[1]) : "";
-						await a.setFeedback({
+						await showDial(a, "best-item", {
 							item_icon: firstIcon ?? "",
+							part_icon: "",
 							title: thin ? { value: "STARTING·LOW DATA", color: "#E67E22" } : { value: `STARTING${styleLabel}`, color: "#FFD700" },
 							item_name: truncate(firstName, 18),
 							cost_text: startItems.length > 1 ? `+ ${truncate(secondName, 14)}` : "",
@@ -521,8 +525,9 @@ export class BestItem extends SingletonAction {
 				if (nextIdx === -1 || finishedCount(myItems) >= INVENTORY_SLOTS) {
 					// Full build complete!
 					if (a.isDial()) {
-						await a.setFeedback({
+						await showDial(a, "best-item", {
 							item_icon: "",
+						part_icon: "",
 							title: "BUILD",
 							item_name: "Complete!",
 							cost_text: `${formatGold(playerGold)}`,
@@ -599,7 +604,7 @@ export class BestItem extends SingletonAction {
 			const costText = `${formatGold(itemCost)} | ${formatGold(playerGold)}`;
 
 			if (a.isDial()) {
-				await a.setFeedback({
+				await showDial(a, "best-item", {
 					item_icon: itemIcon ?? "",
 					title: thin ? { value: `${displaySlotLabel.split("·")[0]}·LOW DATA`, color: "#E67E22" } : { value: displaySlotLabel, color: "#FFD700" },
 					item_name: truncate(itemName, 18),
@@ -609,6 +614,7 @@ export class BestItem extends SingletonAction {
 						bar_fill_c: barColor,
 					},
 					status_text: statusText,
+					part_icon: isNextToBuy && !owned && !canAfford && progress.component ? ((await getItemIcon(progress.component.id)) ?? "") : "",
 				});
 			} else {
 				const slot = `${displayItemIdx + 1}/${build.length}`;

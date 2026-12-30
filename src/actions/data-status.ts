@@ -13,6 +13,7 @@ import {
 import streamDeck from "@elgato/streamdeck";
 import { dataRefresh, type DataStatus } from "../services/data-refresh";
 import { HoldDetector } from "../services/hold";
+import { openDial, showDial } from "../services/dial-image";
 
 const logger = streamDeck.logger.createScope("DataStatusAction");
 
@@ -51,7 +52,8 @@ export class DataStatusAction extends SingletonAction {
 	private hold = new HoldDetector((id) => this.run(id, true));
 
 	override async onWillAppear(ev: WillAppearEvent): Promise<void> {
-		if (ev.action.isDial()) await ev.action.setFeedbackLayout("layouts/data-status.json");
+		openDial(ev.action);
+		if (ev.action.isDial()) await ev.action.setFeedbackLayout("layouts/canvas.json");
 		this.shown.delete(ev.action.id);
 		this.timer ??= setInterval(() => void this.tick(), 1000);
 		await this.tick();
@@ -117,7 +119,7 @@ export class DataStatusAction extends SingletonAction {
 			if (this.shown.get(a.id) === hash) continue;
 			this.shown.set(a.id, hash);
 			if (a.isDial()) {
-				await a.setFeedback({
+				await showDial(a, "data-status", {
 					title: "DATA",
 					patch: { value: v.main, color: v.color },
 					status: { value: v.sub, color: v.color },

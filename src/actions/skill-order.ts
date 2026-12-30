@@ -22,6 +22,7 @@ import { buildExtras } from "../services/build-extras";
 import { getSkillOrder } from "../services/skill-data";
 import { staleTag } from "../services/static-data";
 import { decideLane, toLane, LaneLog } from "../services/my-lane";
+import { openDial, showDial } from "../services/dial-image";
 
 const logger = streamDeck.logger.createScope("SkillOrder");
 
@@ -118,8 +119,9 @@ export class SkillOrder extends SingletonAction<SkillOrderSettings> {
 	override onWillAppear(ev: WillAppearEvent<SkillOrderSettings>): void | Promise<void> {
 		this.startPolling();
 		if (ev.action.isDial()) {
-			ev.action.setFeedbackLayout("layouts/skill-order.json");
-			return ev.action.setFeedback({
+			openDial(ev.action);
+			ev.action.setFeedbackLayout("layouts/canvas.json");
+			return showDial(ev.action, "skill-order", {
 				title: "Skill Order",
 				skill_order: "Waiting...",
 				skill_info: "",
@@ -224,7 +226,7 @@ export class SkillOrder extends SingletonAction<SkillOrderSettings> {
 						state.currentLevel = 0;
 						state.nextSkill = null;
 						if (a.isDial()) {
-							await a.setFeedback({
+							await showDial(a, "skill-order", {
 								title: "Skill Order",
 								skill_order: "Waiting...",
 								skill_info: "",
@@ -288,7 +290,7 @@ export class SkillOrder extends SingletonAction<SkillOrderSettings> {
 				state.fullOrder = [];
 				const message = aram ? "No data" : "Set role";
 				if (a.isDial()) {
-					await a.setFeedback({ title: champ.name, skill_order: message, skill_info: aram ? "" : "No role given", wr_bar: { value: 0 } });
+					await showDial(a, "skill-order", { title: champ.name, skill_order: message, skill_info: aram ? "" : "No role given", wr_bar: { value: 0 } });
 				} else {
 					await showText(a, `${champ.name}\n${message}`);
 				}
@@ -306,7 +308,7 @@ export class SkillOrder extends SingletonAction<SkillOrderSettings> {
 
 			// Show loading
 			if (a.isDial()) {
-				await a.setFeedback({
+				await showDial(a, "skill-order", {
 					title: champ.name,
 					skill_order: "Loading...",
 					skill_info: "",
@@ -332,7 +334,7 @@ export class SkillOrder extends SingletonAction<SkillOrderSettings> {
 			if (!skillEntry) {
 				logger.warn(`No skill data for ${champ.name} (${champ.id})`);
 				if (a.isDial()) {
-					await a.setFeedback({
+					await showDial(a, "skill-order", {
 						title: champ.name,
 						skill_order: "No data",
 						skill_info: "",
@@ -378,7 +380,7 @@ export class SkillOrder extends SingletonAction<SkillOrderSettings> {
 
 		if (!prio) {
 			if (a.isDial()) {
-				await a.setFeedback({
+				await showDial(a, "skill-order", {
 					title: champName,
 					skill_order: "No data",
 					skill_info: "",
@@ -407,7 +409,7 @@ export class SkillOrder extends SingletonAction<SkillOrderSettings> {
 
 		if (a.isDial()) {
 			const shortChamp = champName.length > 10 ? champName.slice(0, 9) + "…" : champName;
-			await a.setFeedback({
+			await showDial(a, "skill-order", {
 				title: `${shortChamp} · ${label}`,
 				skill_order: state.detailView ? this.formatFullOrder(state) : orderStr,
 				skill_info: infoStr,

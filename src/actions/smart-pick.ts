@@ -29,6 +29,7 @@ import type { BanThreat } from "../services/draft-scoring";
 import { clearlyLosing } from "../services/insights";
 import { HoldDetector } from "../services/hold";
 import { decideLane, toLane, LaneLog, LANE_LABEL, type Lane } from "../services/my-lane";
+import { openDial, showDial } from "../services/dial-image";
 
 const logger = streamDeck.logger.createScope("SmartPick");
 
@@ -121,8 +122,9 @@ export class SmartPick extends SingletonAction<SmartPickSettings> {
 		this.startPolling();
 		const roleLabel = await this.idleLabel();
 		if (ev.action.isDial()) {
-			await ev.action.setFeedbackLayout("layouts/smart-pick.json");
-			return ev.action.setFeedback({
+			openDial(ev.action);
+			await ev.action.setFeedbackLayout("layouts/canvas.json");
+			return showDial(ev.action, "smart-pick", {
 				title: `Smart Pick · ${roleLabel}`,
 				champ1_icon: "", champ1_name: "", champ1_wr: "",
 				champ2_icon: "", champ2_name: "Waiting...", champ2_wr: "",
@@ -246,7 +248,7 @@ export class SmartPick extends SingletonAction<SmartPickSettings> {
 		keyTitle: string,
 	): Promise<void> {
 		if (a.isDial()) {
-			await a.setFeedback({
+			await showDial(a, "smart-pick", {
 				title,
 				champ1_icon: "", champ1_name: "", champ1_wr: "",
 				champ2_icon: "", champ2_name: text, champ2_wr: "",
@@ -317,11 +319,9 @@ export class SmartPick extends SingletonAction<SmartPickSettings> {
 				const { tag, percent, color } = verdict(pick);
 				const icon = await getChampionIcon(pick.alias);
 				const star = pick.comfort ? "★" : "";
-				const maxLen = pick.comfort ? 8 : 9;
-				const shortName = star + (pick.name.length > maxLen ? pick.name.slice(0, maxLen - 1) + "…" : pick.name);
 				return {
 					icon: icon ?? "",
-					name: shortName,
+					name: star + pick.name,
 					wr: { value: tag ? `${tag} ${percent}` : percent, color } as string | { value: string; color: string },
 				};
 			}),
@@ -329,7 +329,7 @@ export class SmartPick extends SingletonAction<SmartPickSettings> {
 
 		// Another lane, draft or page while the icons were loading
 		if (state.lastPicks !== picks || state.viewIndex !== startIdx) return;
-		await a.setFeedback({
+		await showDial(a, "smart-pick", {
 			title: titleStr,
 			champ1_icon: slots[0].icon, champ1_name: slots[0].name, champ1_wr: slots[0].wr,
 			champ2_icon: slots[1].icon, champ2_name: slots[1].name, champ2_wr: slots[1].wr,
@@ -528,17 +528,16 @@ export class SmartPick extends SingletonAction<SmartPickSettings> {
 						// Colour by impact (win rate points per game the ban gives back): the top bans of 50
 						// champions had a median of 0.105 and quartiles of 0.082 / 0.137
 						const wrColor = t.impact >= 0.12 ? "#E74C3C" : t.impact >= 0.08 ? "#F1C40F" : "#95A5A6";
-						const shortName = t.name.length > 9 ? t.name.slice(0, 8) + "…" : t.name;
 						return {
 							icon: icon ?? "",
-							name: shortName,
+							name: t.name,
 							// "47%·2.3%": your win rate against it, and how often it is your opponent
 							wr: { value: figures(t), color: wrColor } as string | { value: string; color: string },
 						};
 					}),
 				);
 				if (state.wanted !== hash) return;
-				await a.setFeedback({
+				await showDial(a, "smart-pick", {
 					title,
 					champ1_icon: slots[0].icon, champ1_name: slots[0].name, champ1_wr: slots[0].wr,
 					champ2_icon: slots[1].icon, champ2_name: slots[1].name, champ2_wr: slots[1].wr,
@@ -607,7 +606,7 @@ export class SmartPick extends SingletonAction<SmartPickSettings> {
 		}
 
 		if (a.isDial()) {
-			await a.setFeedback({
+			await showDial(a, "smart-pick", {
 				title: titleStr,
 				champ1_icon: "", champ1_name: "", champ1_wr: "",
 				champ2_icon: "", champ2_name: "Searching…", champ2_wr: "",

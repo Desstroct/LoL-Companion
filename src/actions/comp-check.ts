@@ -13,6 +13,7 @@ import { dataDragon } from "../services/data-dragon";
 import { championStats, type TeamProfile } from "../services/champion-stats";
 import { readEnemyNeeds } from "../services/enemy-needs";
 import { needAdvice, type DetectedNeed } from "../services/situational";
+import { openDial, showDial } from "../services/dial-image";
 
 const logger = streamDeck.logger.createScope("CompCheck");
 
@@ -41,8 +42,9 @@ export class CompCheck extends SingletonAction {
 	override onWillAppear(ev: WillAppearEvent): void | Promise<void> {
 		this.startPolling();
 		if (ev.action.isDial()) {
-			ev.action.setFeedbackLayout("layouts/comp-check.json");
-			return ev.action.setFeedback({
+			openDial(ev.action);
+			ev.action.setFeedbackLayout("layouts/canvas.json");
+			return showDial(ev.action, "comp-check", {
 				title: "COMP CHECK",
 				ally_text: "Waiting...",
 				enemy_text: "",
@@ -75,7 +77,7 @@ export class CompCheck extends SingletonAction {
 		for (const a of this.actions) {
 			this.lastDisplay.set(a.id, "");
 			if (a.isDial()) {
-				await a.setFeedback({
+				await showDial(a, "comp-check", {
 					title: "COMP CHECK",
 					ally_text: msg,
 					enemy_text: "",
@@ -160,7 +162,7 @@ export class CompCheck extends SingletonAction {
 			this.lastDisplay.set(a.id, displayKey);
 
 			if (a.isDial()) {
-				await a.setFeedback({
+				await showDial(a, "comp-check", {
 					title: "COMP CHECK",
 					ally_text: { value: allyStr, color: "#FFFFFF" },
 					enemy_text: { value: enemyStr, color: enemyColor },
