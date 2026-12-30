@@ -1,6 +1,7 @@
 import streamDeck from "@elgato/streamdeck";
 import { dataDragon } from "./data-dragon";
-import { loadBest, MIN_TRUSTED_GAMES, STATS_TTL } from "./lolalytics";
+import { withoutUnadvised } from "./item-rules";
+import { loadBest, lolalyticsAlias, MIN_TRUSTED_GAMES, STATS_TTL } from "./lolalytics";
 import { DiskCache } from "./disk-cache";
 import { compactPaths, type PathData } from "./item-paths";
 import { buildExtras } from "./build-extras";
@@ -45,6 +46,9 @@ export interface ItemBuild {
 
 type ItemSets = Record<string, [string, number, number][]>;
 
+/** Part of the cache key: change it when builds are made differently, so that an update takes effect at once. */
+const RULES_VERSION = "r2";
+
 /** Games holding at least three items: about a third of the champion's games. */
 const threeItemGames = (sets: ItemSets): number => (sets.itemBootSet3 ?? []).reduce((s, [, n]) => s + n, 0);
 
@@ -74,7 +78,7 @@ export class ItemBuilds {
 	async getBuild(championAlias: string, lane: string, style?: "ap" | "ad", weakStyle = false): Promise<ItemBuild | null> {
 		const patch = this.getCurrentPatch();
 		const tier = "emerald_plus";
-		const key = style ? `${championAlias}:${lane}:${style}${weakStyle ? "?" : ""}:${tier}:${patch}` : `${championAlias}:${lane}:${tier}:${patch}`;
+		const key = `${championAlias}:${lane}:${style ? `${style}${weakStyle ? "?" : ""}:` : ""}${tier}:${patch}:${RULES_VERSION}`;
 		const cached = await this.cache.get(key);
 
 		// A build cached before path or boots data existed is refetched rather than served without it
@@ -83,14 +87,14 @@ export class ItemBuilds {
 		}
 
 		const best = await loadBest(`items:${championAlias}:${lane}`, patch, `ep=build-itemset&c=${championAlias}&lane=${lane}`, (json: { itemSets?: ItemSets }) =>
-			json?.itemSets && this.extractBuild(json.itemSets, undefined, lane) ? { data: json.itemSets, games: threeItemGames(json.itemSets) * 3 } : null,
+			json?.itemSets && this.extractBuild(withoutUnadvised(json.itemSets), undefined, lane) ? { data: json.itemSets, games: threeItemGames(json.itemSets) * 3 } : null,
 		);
 		if (!best) {
 			logger.error(`No build data for ${championAlias} ${lane}`);
 			return this.cache.fallback(key);
 		}
 
-		const sets = best.data;
+		const sets = withoutUnadvised(best.data);
 		const followed = style && this.styleShare(sets, style) >= minStyleShare(weakStyle) ? style : undefined;
 		const build = this.extractBuild(sets, followed, lane);
 		if (!build) return this.cache.fallback(key);
@@ -604,20 +608,6 @@ export class ItemBuilds {
 	}
 
 	/**
-	 * Convert a Game Client position (e.g., "TOP") to Lolalytics lane string.
-	 */
-	static toLolalyticsLane(gamePosition: string): string {
-		const map: Record<string, string> = {
-			TOP: "top",
-			JUNGLE: "jungle",
-			MIDDLE: "middle",
-			BOTTOM: "bottom",
-			UTILITY: "support",
-		};
-		return map[gamePosition] ?? "top";
-	}
-
-	/**
 	 * Convert a Game Client champion name (e.g., "Master Yi") to Lolalytics alias.
 	 * Uses the O(1) cached name index in DataDragon.
 	 */
@@ -625,7 +615,7 @@ export class ItemBuilds {
 		if (!championName) return "unknown";
 		// O(1) lookup via DataDragon's cached name index
 		const champ = dataDragon.getChampionByName(championName);
-		if (champ) return champ.id.toLowerCase().replace(/['\s.]/g, "");
+		if (champ) return lolalyticsAlias(champ.id);
 		// Fallback: strip accents/special chars and lowercase
 		return championName
 			.normalize("NFD")

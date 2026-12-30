@@ -115,3 +115,23 @@ test("the personal weight never touches the measured part", async () => {
   assert.ok([...m1.keys()].every((n) => Math.abs(m2.get(n).personal - 2 * m1.get(n).personal) < 0.02), "weight 2 doubles it");
   assert.ok([...m1.keys()].every((n) => m0.get(n).counter === m1.get(n).counter && m2.get(n).counter === m1.get(n).counter), "the measured part never depends on the weights");
 });
+
+test("your best champion does not enter the list of a lane it is not played in", async () => {
+  const rows = await cs.getLanePicks("middle");
+  const off = rows.filter((r) => r.games >= BLIND_MIN_GAMES && r.defaultLane !== "middle");
+  assert.ok(off.length > 5, "the recorded middle list holds champions of other lanes");
+  const mine = new Map(off.map((r) => [r.key, { bonus: 3, comfort: true }]));
+  const names = new Set((await cs.getBlindPicks("middle", mine)).map((p) => p.name));
+  assert.deepEqual(off.filter((r) => names.has(r.name)).map((r) => r.name), []);
+  assert.ok(names.size > 20);
+});
+
+test("the same holds against a known opponent", async () => {
+  const counters = fixture("counters-darius-top.json").counters.filter((c) => c.n >= 50 && c.defaultLane !== "top");
+  assert.ok(counters.length > 5);
+  const keys = new Set(counters.map((c) => String(c.cid)));
+  const picks = await cs.getBestOverallPick(["darius"], "top", new Map([...keys].map((k) => [k, { bonus: 3, comfort: true }])));
+  const byName = new Map(fixture("champions.json").champions.map((c) => [c.name, c.key]));
+  assert.deepEqual(picks.filter((p) => keys.has(byName.get(p.name))).map((p) => p.name), []);
+  assert.ok(picks.length > 5);
+});

@@ -1,0 +1,351 @@
+import test, { beforeEach } from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { loadTs, ROOT } from "./helpers/load.mjs";
+import { dataDragonStub } from "./helpers/stubs.mjs";
+import { CLIENT_STUBS, SHARES, client, deferred, draft, logs, reset, setGlobal, settle, surface } from "./helpers/actions.mjs";
+
+// The whole action, polled on simulated drafts: what the key and the dial really show.
+const { SmartPick } = await loadTs("src/actions/smart-pick.ts", {
+  ...CLIENT_STUBS,
+  "data-dragon": dataDragonStub().replace("isReady: () => true", "isReady: () => globalThis.__ready"),
+  "champion-stats": `export class ChampionStats {
+  static toLolalytics(id) { return id.toLowerCase(); }
+}
+export const championStats = {
+  getLaneShares: () => globalThis.__stats.shares(),
+  getBlindPicks: (lane) => globalThis.__stats.picks(lane),
+  getBestOverallPick: (enemies, lane) => globalThis.__stats.picks(lane, enemies),
+  getBanThreats: (alias, lane) => globalThis.__stats.bans(alias, lane),
+};`,
+  "team-effects": "export const teamEffects = { refine: async (p) => p }; export const guessLanes = (players) => players.filter((p) => p.lane);",
+  "player-profile": "export const playerProfile = { getBonusMap: () => new Map(), getEnemyRecordMap: () => new Map(), getVersion: () => 1 };",
+});
+
+const pick = (name) => ({ alias: name.toLowerCase(), name, score: 53, details: "", comfort: true, counter: 53, synergy: 0, personal: 0 });
+const LANE_PICKS = {
+  top: ["Darius", "Garen", "Fiora"], jungle: ["Vi", "Amumu", "Zac"], middle: ["Ahri", "Syndra", "Zed"],
+  bottom: ["Jinx", "Caitlyn", "Ashe"], support: ["Lulu", "Thresh", "Nami"],
+};
+const stats = globalThis.__stats = {};
+let sp, key, dial;
+
+beforeEach(() => {
+  reset();
+  globalThis.__ready = true;
+  stats.asked = [];
+  stats.shares = async () => SHARES;
+  stats.picks = async (lane) => { stats.asked.push(lane); return LANE_PICKS[lane].map(pick); };
+  stats.bans = async (alias, lane) => { stats.asked.push(`ban ${alias} ${lane}`); return [{ alias: "zed", name: "Zed", winRateVs: 47, share: 2.3, impact: 0.1 }]; };
+  sp = new SmartPick();
+  key = surface("key", "k");
+  dial = surface("dial", "d");
+  globalThis.__actions = [key, dial];
+});
+
+/** Put the key on the deck, without the timer. `role` is the fallback chosen in the inspector. */
+async function appear({ role, ...settings } = {}) {
+  if (role) setGlobal({ smartPickRole: role });
+  sp.startPolling = () => {};
+  for (const action of globalThis.__actions) await sp.onWillAppear({ action, payload: { settings } });
+}
+const poll = async (session) => { if (session) client.session = session; await sp.updateSmartPick(); };
+
+test("the role given by the client beats the role of the settings", async () => {
+  await appear({ role: "middle" });
+  await poll(draft({ position: "bottom" }));
+  assert.deepEqual([...new Set(stats.asked)], ["bottom"]);
+  assert.match(key.shown.title, /Jinx\nBOT /);
+  assert.equal(key.shown.image, "icon:jinx");
+  assert.match(dial.shown.title, /^Blind · BOT/);
+  assert.match(dial.shown.champ1_name, /Jinx/);
+});
+
+test("the role saved on a previous day (global settings) does not beat it either", async () => {
+  setGlobal({ smartPickRole: "middle" });
+  await appear();
+  await poll(draft({ position: "utility" }));
+  assert.deepEqual([...new Set(stats.asked)], ["support"]);
+  assert.match(dial.shown.title, /· SUP/);
+});
+
+test("the settings are used when the client gives no role, and a change is followed", async () => {
+  await appear({ role: "middle" });
+  await poll(draft());
+  assert.match(dial.shown.title, /· MID/);
+  setGlobal({ smartPickRole: "jungle" });
+  await poll();
+  assert.match(dial.shown.title, /· JGL/);
+  assert.match(key.shown.title, /\nJGL /);
+});
+
+test("the role shown by the inspector is the role used", async () => {
+  // The inspector used to show the key's own setting (Auto when unset) while a role saved globally was used
+  const html = fs.readFileSync(path.join(ROOT, "com.desstroct.lol-api.sdPlugin/ui/smart-pick.html"), "utf8");
+  const select = /<sdpi-select ([^>]*)>\s*<option value="([^"]*)"/.exec(html);
+  assert.match(select[1], /setting="smartPickRole" global/);
+  assert.equal(select[2], "auto", "shown when nothing is saved");
+
+  setGlobal({ smartPickRole: "auto" });
+  globalThis.__actions = [surface("key", "old"), dial];
+  sp.startPolling = () => {};
+  for (const action of globalThis.__actions) await sp.onWillAppear({ action, payload: { settings: { role: "middle" } } }); // key set up by an older version
+  assert.match(dial.shown.title, /· AUTO$/);
+  await poll(draft());
+  assert.deepEqual(stats.asked, []);
+  assert.match(dial.all(), /Set role/);
+
+  setGlobal({ smartPickRole: "middle" });
+  client.phase = "Lobby";
+  await poll();
+  assert.match(dial.shown.title, /AUTO\/MID/, "a saved role is visible between drafts too");
+});
+
+test("a role swap during the draft is followed", async () => {
+  await appear();
+  await poll(draft({ position: "bottom" }));
+  await poll(draft({ position: "middle" }));
+  assert.match(key.shown.title, /Ahri\nMID /);
+  assert.match(dial.shown.title, /· MID/);
+  assert.match(dial.shown.champ1_name, /Ahri/);
+});
+
+test("the opponent of the lane is found for a support and gives matchup picks", async () => {
+  await appear();
+  await poll(draft({ position: "utility", enemies: [["Ahri", ""], ["Lux", ""]] }));
+  assert.match(dial.shown.title, /^Smart · SUP/);
+});
+
+test("no role at all: say so, never top lane picks", async () => {
+  await appear();
+  await poll(draft());
+  assert.deepEqual(stats.asked, []);
+  assert.match(key.shown.title, /Set role/);
+  assert.equal(key.shown.image, "");
+  assert.match(dial.all(), /Set role/);
+  await poll(draft({ position: "bottom" }));
+  assert.match(key.shown.title, /Jinx\nBOT /, "and it recovers");
+  await poll(draft());
+  assert.match(key.shown.title, /Set role/);
+  assert.equal(key.shown.image, "", "no champion left behind");
+  await poll(draft({ position: "bottom" }));
+  assert.match(key.shown.title, /Jinx\nBOT /, "the same draft again is drawn again");
+});
+
+test("no role but a champion hovered: the lane it is really played in", async () => {
+  await appear();
+  await poll(draft({ intent: "Jinx" }));
+  assert.match(dial.shown.title, /· BOT/);
+  await poll(draft({ intent: "Lux" }));
+  assert.match(dial.all(), /Set role/, "Lux is played support and mid: not clear");
+});
+
+test("bans use the assigned lane, name it, and need a role too", async () => {
+  await appear({ role: "middle" });
+  await poll(draft({ position: "bottom", intent: "Jinx", ban: true }));
+  assert.deepEqual([...new Set(stats.asked)], ["ban jinx bottom"]);
+  assert.match(dial.shown.title, /BAN BOT/);
+  assert.match(key.shown.title, /BAN BOT\nZed/);
+  stats.asked.length = 0;
+  await appear({ role: "auto" });
+  await poll(draft({ intent: "Lux", ban: true }));
+  assert.deepEqual(stats.asked, []);
+  assert.match(key.shown.title, /Set role/);
+});
+
+test("bans: hovering again after leaving the champion shows the bans again", async () => {
+  await appear();
+  const hover = draft({ position: "bottom", intent: "Jinx", ban: true });
+  await poll(hover);
+  await poll(draft({ position: "bottom", ban: true }));
+  assert.match(key.shown.title, /Hover pick/);
+  assert.equal(key.shown.image, "");
+  await poll(hover);
+  assert.match(key.shown.title, /Zed/);
+});
+
+test("a late answer for the old lane never replaces the new one", async () => {
+  await appear();
+  const slow = deferred();
+  const fast = stats.picks;
+  stats.picks = (lane) => (lane === "middle" ? slow.promise : fast(lane));
+  const old = poll(draft({ position: "middle" }));
+  await settle();
+  await poll(draft({ position: "bottom" }));
+  assert.match(key.shown.title, /Jinx/);
+  slow.resolve(LANE_PICKS.middle.map(pick));
+  await old;
+  await settle();
+  assert.match(key.shown.title, /Jinx\nBOT /);
+  assert.match(dial.shown.title, /· BOT/);
+  assert.match(dial.shown.champ1_name, /Jinx/);
+});
+
+test("a late answer after the draft, or a late ban, draws nothing", async () => {
+  await appear();
+  const slow = deferred();
+  stats.picks = () => slow.promise;
+  const old = poll(draft({ position: "middle" }));
+  await settle();
+  client.phase = "Lobby";
+  await poll();
+  slow.resolve(LANE_PICKS.middle.map(pick));
+  await old;
+  assert.equal(key.shown.image, "");
+  assert.doesNotMatch(key.all() + dial.all(), /Ahri/);
+
+  client.phase = "ChampSelect";
+  const lateBan = deferred();
+  stats.picks = async (lane) => LANE_PICKS[lane].map(pick);
+  stats.bans = () => lateBan.promise;
+  const ban = poll(draft({ position: "bottom", intent: "Jinx", ban: true }));
+  await settle();
+  await poll(draft({ position: "bottom" }));
+  lateBan.resolve([{ alias: "zed", name: "Zed", winRateVs: 47, share: 2.3, impact: 0.1 }]);
+  await ban;
+  assert.match(key.shown.title, /Jinx/);
+  assert.doesNotMatch(dial.all(), /Zed/);
+
+  const emptyBan = deferred();
+  stats.bans = () => emptyBan.promise;
+  const none = poll(draft({ position: "bottom", intent: "Ahri", ban: true }));
+  await settle();
+  await poll(draft({ position: "bottom" }));
+  emptyBan.resolve([]);
+  await none;
+  assert.match(key.shown.title, /Jinx/, "no late No data either");
+});
+
+test("a poll started before the role swap and finishing after it changes nothing", async () => {
+  await appear();
+  const slow = deferred();
+  stats.shares = () => slow.promise; // first minutes of a fresh install
+  const old = poll(draft({ intent: "Ahri" })); // no role yet: waits for the lanes of Ahri
+  await settle();
+  stats.shares = async () => SHARES;
+  await poll(draft({ position: "bottom" }));
+  slow.resolve(SHARES);
+  await old;
+  assert.match(key.shown.title, /Jinx\nBOT /);
+  assert.match(dial.shown.title, /· BOT/);
+});
+
+test("while the new lane loads nothing of the old one stays, even when rotating", async () => {
+  await appear();
+  await poll(draft({ position: "middle" }));
+  const slow = deferred();
+  stats.shares = () => slow.promise;
+  const next = poll(draft({ position: "bottom" }));
+  await settle();
+  assert.equal(key.shown.image, "");
+  assert.match(key.shown.title, /BOT\nSearching/);
+  // The first key waits for the data: the dial is still on its way, and must not redraw mid picks either
+  slow.resolve(SHARES);
+  const picks = deferred();
+  stats.picks = () => picks.promise;
+  await settle();
+  globalThis.__actions = [dial];
+  const other = poll();
+  await settle();
+  await sp.onDialRotate({ action: dial, payload: { ticks: 1 } });
+  assert.doesNotMatch(dial.all(), /Ahri|Syndra/);
+  assert.match(dial.all(), /BOT.*Searching/);
+  picks.resolve(LANE_PICKS.bottom.map(pick));
+  await Promise.all([next, other]);
+});
+
+test("one download at a time for the same draft", async () => {
+  await appear();
+  globalThis.__actions = [key];
+  const slow = deferred();
+  stats.picks = (lane) => { stats.asked.push(lane); return slow.promise; };
+  const first = poll(draft({ position: "bottom" }));
+  await settle();
+  await poll();
+  await poll();
+  assert.equal(stats.asked.length, 1);
+  slow.resolve(LANE_PICKS.bottom.map(pick));
+  await first;
+  assert.match(key.shown.title, /Jinx/);
+});
+
+test("no data the first time is tried again, not kept for the whole draft", async (t) => {
+  await appear();
+  const good = stats.picks;
+  stats.picks = async () => [];
+  await poll(draft({ position: "bottom" }));
+  assert.match(key.shown.title, /No data/);
+  stats.picks = good;
+  const now = Date.now();
+  t.mock.method(Date, "now", () => now + 20_000);
+  await poll();
+  assert.match(key.shown.title, /Jinx/);
+});
+
+test("the picks are ranked again when the lanes of the champions arrive", async () => {
+  await appear();
+  globalThis.__actions = [key];
+  stats.shares = async () => new Map();
+  await poll(draft({ position: "bottom" }));
+  stats.shares = async () => SHARES;
+  await poll();
+  assert.equal(stats.asked.length, 2, "the first list could not be checked against the lanes really played");
+});
+
+test("a champion taken meanwhile leaves the suggestions", async () => {
+  await appear();
+  stats.picks = async () => ["Lux", "Jinx", "Ashe", "Caitlyn"].map(pick);
+  await poll(draft({ position: "bottom" }));
+  assert.match(key.shown.title, /Lux/);
+  await poll(draft({ position: "bottom", enemies: [["Lux", ""]] })); // lane not clear: not part of the score
+  assert.match(key.shown.title, /Jinx/);
+});
+
+test("nothing is asked before Data Dragon is loaded; Arena has no lanes", async () => {
+  await appear();
+  globalThis.__ready = false;
+  await poll(draft({ position: "bottom" }));
+  assert.deepEqual(stats.asked, []);
+  assert.match(key.shown.title, /Loading/);
+  globalThis.__ready = true;
+  await poll();
+  assert.match(key.shown.title, /Jinx/);
+  client.mode = "CHERRY";
+  await poll();
+  assert.match(key.shown.title, /N\/A/);
+});
+
+test("a lost connection during the draft does not freeze the key on Offline", async () => {
+  await appear();
+  await poll(draft({ position: "bottom" }));
+  client.connected = false;
+  await poll();
+  assert.match(key.shown.title, /Offline/);
+  client.connected = true;
+  await poll();
+  assert.match(key.shown.title, /Jinx/);
+});
+
+test("the next draft starts clean", async () => {
+  await appear();
+  await poll(draft({ position: "middle" }));
+  client.phase = "Lobby";
+  await poll();
+  assert.equal(key.shown.image, "");
+  await sp.onDialRotate({ action: dial, payload: { ticks: 1 } });
+  assert.doesNotMatch(dial.all(), /Ahri|Syndra/);
+  client.phase = "ChampSelect";
+  await poll(draft({ position: "bottom" }));
+  assert.match(key.shown.title, /Jinx\nBOT /);
+});
+
+test("the log says once which lane is used and why, without names", async () => {
+  await appear({ role: "middle" });
+  globalThis.__actions = [key];
+  await poll(draft());
+  await poll();
+  await poll(draft({ position: "bottom" }));
+  const lines = logs("SmartPick").filter((m) => /^Lane/.test(m));
+  assert.deepEqual(lines, ["Lane: middle (settings)", "Lane: bottom (assigned)"]);
+});

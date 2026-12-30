@@ -11,6 +11,8 @@
  * Pure logic: Data Dragon lookups are passed in.
  */
 
+import { exclusive, wrongStyle } from "./item-rules";
+
 export type Need = "antiheal" | "armor" | "mr" | "armorpen" | "magicpen";
 
 export interface Lookups {
@@ -49,6 +51,9 @@ const THREAT_LEAD = 4;
 const FED_HEALER_LEAD = 3;
 /** An item must reach this share of the games of the champion's most played item. */
 const MIN_POOL_SHARE = 0.01;
+
+/** Finished items an AD build has before a defensive one is brought forward. */
+const MIN_CORE_ITEMS = 2;
 
 /** Champions whose kit heals enough to matter. Soraka's whole kit is healing: she is enough alone. */
 const HEALING_CHAMPIONS: Record<string, number> = {
@@ -142,7 +147,7 @@ export interface Suggestion extends DetectedNeed {
 /**
  * The item to suggest for the first need that has one, or null.
  * `popularity` is the champion's item pool with the games played with each item.
- * `style` keeps armor pen off a mage and magic pen off a marksman.
+ * `style` keeps armor pen off a mage and magic pen off a marksman, and Zhonya's off AD Shaco.
  */
 export function suggest(
 	needs: DetectedNeed[],
@@ -156,12 +161,15 @@ export function suggest(
 		const { need } = detected;
 		if (need === "armorpen" && style === "ap") continue;
 		if (need === "magicpen" && style === "ad") continue;
+		// A marksman or an AD assassin without damage yet gains nothing from an early Guardian Angel
+		const finished = owned.filter((id) => l.costOf(id) >= COMPLETED_COST).length;
+		if ((need === "armor" || need === "mr") && style === "ad" && finished < MIN_CORE_ITEMS) continue;
 
 		// An owned item already answers it: nothing to add
 		if (owned.some((id) => answers(need, id, l))) continue;
 
 		const best = [...popularity]
-			.filter(([id, games]) => games >= floor && !owned.includes(id) && answers(need, id, l))
+			.filter(([id, games]) => games >= floor && !owned.includes(id) && answers(need, id, l) && !wrongStyle(l.tagsOf(id), style) && !owned.some((o) => exclusive(o, id)))
 			.sort((a, b) => b[1] - a[1])[0];
 		if (best) return { ...detected, item: best[0] };
 	}
@@ -171,6 +179,7 @@ export function suggest(
 /**
  * Put the item into a build of the same length:
  *  - already planned: bring it forward to the next slot to buy;
+ *  - an item that cannot be owned with it is planned: it takes that place;
  *  - otherwise: it takes the place of the last item still to buy, as a player
  *    would swap their final slot. Needs at least 2 items left to buy so the
  *    next purchase is never the one replaced.
@@ -186,6 +195,12 @@ export function placeItem(
 	if (remaining.length === 0) return null;
 
 	const out = [...build];
+	// The shop sells only one of them: take the place of the planned one
+	const rival = remaining.find(({ id }) => exclusive(id, item));
+	if (rival && !out.includes(item)) {
+		out[rival.index] = item;
+		return out;
+	}
 	const at = out.indexOf(item);
 	if (at >= 0) {
 		const first = remaining[0].index;

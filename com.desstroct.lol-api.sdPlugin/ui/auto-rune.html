@@ -17,9 +17,9 @@
         </div>
     </div>
 
-    <sdpi-item label="Your Role">
+    <sdpi-item label="Fallback role">
         <sdpi-select setting="role">
-            <option value="auto">Auto (detect from lobby)</option>
+            <option value="auto">Auto (none)</option>
             <option value="top">Top</option>
             <option value="jungle">Jungle</option>
             <option value="middle">Mid</option>
@@ -27,6 +27,11 @@
             <option value="utility">Support</option>
         </sdpi-select>
     </sdpi-item>
+    <div class="hint">The role the League client gives you for this game always wins, role swaps included. The role above is used only when the client gives none; if you set none, the lane your champion is mostly played in is used when it is clear.</div>
+    <sdpi-item label="Several keys">
+        <sdpi-checkbox setting="keepRole" label="Always show the role above on this key"></sdpi-checkbox>
+    </sdpi-item>
+    <div class="hint">For several Auto Rune keys with one role each. Runes for a lane that is not confirmed as yours are never applied automatically: the key shows Tap, and a tap applies them.</div>
     <sdpi-item label="Mode">
         <sdpi-checkbox setting="autoApply" label="Automatic — apply runes when you lock in"></sdpi-checkbox>
         <p class="hint">Unchecked = Manual: press key or dial to apply.</p>

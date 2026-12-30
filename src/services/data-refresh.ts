@@ -10,6 +10,7 @@ import { gameMode } from "./game-mode";
 import { lcuConnector } from "./lcu-connector";
 import { getPref } from "./prefs";
 import { outcomeOf } from "./lolalytics";
+import { toLane } from "./my-lane";
 import { detectBuildStyle } from "./build-style";
 import { checkPatch, checkStats, patchOf, validBuild, validMatchups, validRunes, worst, type Check, type Level } from "./data-health";
 
@@ -135,8 +136,7 @@ class DataRefresh {
 	private async plan(): Promise<{ tasks: (() => Promise<boolean>)[]; champions: number }> {
 		const shares = await championStats.getLaneShares();
 		const mains = await this.mainChampions();
-		const role = await getPref("smartPickRole");
-		const wanted = role && role !== "auto" ? ChampionStats.toLolalyticsLane(role) : null;
+		const wanted = toLane(await getPref("smartPickRole"));
 
 		const picks = mains.flatMap((key) => {
 			const champ = dataDragon.getChampionByKey(key);
@@ -146,7 +146,9 @@ class DataRefresh {
 			return [{ alias: ChampionStats.toLolalytics(champ.id), lane }];
 		});
 		const count = (l: string): number => picks.filter((p) => p.lane === l).length;
-		const myLane = wanted ?? [...new Set(picks.map((p) => p.lane))].sort((a, b) => count(b) - count(a))[0];
+		// The role of the settings is only a hint: not the lane to prepare if none of your champions goes there
+		const mostPlayed = [...new Set(picks.map((p) => p.lane))].sort((a, b) => count(b) - count(a))[0];
+		const myLane = wanted && (picks.length === 0 || count(wanted) > 0) ? wanted : mostPlayed;
 
 		const tasks = picks.flatMap(({ alias, lane }) => [
 			async () => {

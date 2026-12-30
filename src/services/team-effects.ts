@@ -1,5 +1,5 @@
 import { dataDragon } from "./data-dragon";
-import { loadBest, STATS_TTL } from "./lolalytics";
+import { loadBest, lolalyticsAlias, STATS_TTL } from "./lolalytics";
 import { DiskCache } from "./disk-cache";
 import { numPref } from "./prefs";
 import type { LaneShares } from "./draft-scoring";
@@ -104,7 +104,7 @@ class TeamEffects {
 	}
 
 	private aliasOf(key: string): string {
-		return (dataDragon.getChampionByKey(key)?.id ?? "").toLowerCase();
+		return lolalyticsAlias(dataDragon.getChampionByKey(key)?.id ?? "");
 	}
 
 	private table(ep: "build-full" | "build-team", alias: string, lane: string): Promise<EffectTable | null> {

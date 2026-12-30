@@ -1,10 +1,11 @@
 import streamDeck from "@elgato/streamdeck";
 import { dataDragon } from "./data-dragon";
-import { loadBest, STATS_TTL } from "./lolalytics";
+import { loadBest, lolalyticsAlias, STATS_TTL } from "./lolalytics";
 import { DiskCache } from "./disk-cache";
 import { UNKNOWN_CHAMPION_PENALTY } from "./player-profile";
 import { numPref } from "./prefs";
-import { rankBanThreats, parseLaneTier, eligibleBlind, laneShares, aramLane, type BanThreat, type LanePick, type LaneShares } from "./draft-scoring";
+import { toLane, type Lane } from "./my-lane";
+import { rankBanThreats, parseLaneTier, eligibleBlind, laneShares, aramLane, isLanePick, type BanThreat, type LanePick, type LaneShares } from "./draft-scoring";
 
 const logger = streamDeck.logger.createScope("ChampionStats");
 
@@ -40,31 +41,6 @@ export function getDamageType(champ: { tags: string[] }): "ap" | "ad" | "mixed" 
 	if (primary === "Tank") return "mixed";
 	return "mixed";
 }
-
-/** Normalize lane name to a canonical form for comparison. */
-const LANE_NORMALIZE: Record<string, string> = {
-	mid: "middle", middle: "middle",
-	top: "top",
-	jungle: "jungle", jng: "jungle",
-	bot: "bottom", bottom: "bottom", adc: "bottom",
-	sup: "support", support: "support", utility: "support",
-};
-function normalizeLane(l: string): string {
-	return LANE_NORMALIZE[l.toLowerCase()] ?? l.toLowerCase();
-}
-
-/**
- * Known flex-lane groupings: champions commonly played in multiple roles.
- * Used to avoid filtering out viable off-role picks in counter suggestions.
- */
-const FLEX_GROUPS: ReadonlyArray<readonly [string, string]> = [
-	["top", "jungle"],      // Many bruisers/fighters flex
-	["top", "middle"],      // Some AP/melee mids flex top
-	["middle", "bottom"],   // Some mages flex bot (APC)
-	["middle", "support"],  // Some mages flex support
-	["bottom", "middle"],   // Some ADCs flex mid
-	["support", "middle"],  // Some support mages flex mid
-];
 
 /** One scored pick suggestion. `score` = counter + synergy + personal; the parts are kept apart for the ranking modes. */
 export interface PickResult {
@@ -159,6 +135,8 @@ export class ChampionStats {
 		const allMatchups: Map<string, { totalWr: number; count: number; name: string }> = new Map();
 
 		// Fetch all enemy matchup pages in parallel
+		const [rows, shares] = await Promise.all([this.getLanePicks(lane, tier), this.getLaneShares()]);
+		const inLane = new Map(rows.map((r) => [r.alias, r]));
 		const allCounters = await Promise.all(
 			enemyAliases.map((enemy) => this.getBestCounterpicks(enemy, lane, tier)),
 		);
@@ -166,7 +144,8 @@ export class ChampionStats {
 		for (const counters of allCounters) {
 			for (const c of counters) {
 				// Filter: only keep champions that are viable in the player's lane
-				if (c.defaultLane && !this.isViableInLane(c.defaultLane, c.alias, lane)) {
+				const key = dataDragon.getChampionByName(c.name)?.key ?? "";
+				if (!isLanePick({ key, pr: inLane.get(c.alias)?.pr ?? 0, defaultLane: c.defaultLane }, lane, shares)) {
 					continue;
 				}
 
@@ -275,6 +254,8 @@ export class ChampionStats {
 	 * Empty when any lane list is missing: partial shares would be wrong, not just incomplete.
 	 */
 	getLaneShares(): Promise<LaneShares> {
+		// Without the champion list every answer would be empty, and kept for a minute
+		if (!dataDragon.isReady()) return Promise.resolve(new Map());
 		if (Date.now() >= this.sharesUntil) {
 			// Callers poll every few seconds: one attempt a minute while the data is missing
 			this.sharesUntil = Date.now() + 60_000;
@@ -298,14 +279,19 @@ export class ChampionStats {
 
 	/**
 	 * Lane whose runes and items stand in for ARAM: Lolalytics no longer serves any ARAM data
-	 * (every queue and lane value answers "no data" since late 2026).
+	 * (every queue and lane value answers "no data" since late 2026). Null when the champion's lanes are unknown.
 	 */
-	async getAramLane(alias: string): Promise<string> {
+	async getAramLane(alias: string): Promise<string | null> {
 		const key = dataDragon.getChampionByName(alias)?.key;
-		const lane = aramLane(key ? (await this.getLaneShares()).get(key) : undefined);
-		logger.info(`ARAM: using ${lane} data for ${alias}`);
+		const shares = key ? (await this.getLaneShares()).get(key) : undefined;
+		const lane = shares ? aramLane(shares) : null; // aramLane() answers "middle" when it knows nothing
+		const line = lane ? `ARAM: using ${lane} data for ${alias}` : `ARAM: no lane known for ${alias}`;
+		if (line !== this.lastAramLog) logger.info(line);
+		this.lastAramLog = line;
 		return lane;
 	}
+
+	private lastAramLog = "";
 
 	/**
 	 * Picks for a lane when no enemy is known yet (you pick early): the lane's champions ranked by win
@@ -317,8 +303,8 @@ export class ChampionStats {
 		personalBonuses?: Map<string, { bonus: number; comfort: boolean }>,
 		tier = "emerald_plus",
 	): Promise<PickResult[]> {
-		const rows = eligibleBlind(await this.getLanePicks(lane, tier))
-			.filter((r) => !r.defaultLane || this.isViableInLane(r.defaultLane, r.alias, lane));
+		const shares = await this.getLaneShares();
+		const rows = eligibleBlind(await this.getLanePicks(lane, tier)).filter((r) => isLanePick(r, lane, shares));
 		return rows
 			.map((r) => this.scoreCandidate(r.alias, r.name, r.wr, personalBonuses, "tier"))
 			.sort((a, b) => b.score - a.score);
@@ -420,40 +406,19 @@ export class ChampionStats {
 	 * Check if a champion is viable in a given lane.
 	 * Uses the champion's defaultLane from Lolalytics + a table of known flex picks.
 	 */
-	private isViableInLane(defaultLane: string, _alias: string, targetLane: string): boolean {
-		const champLane = normalizeLane(defaultLane);
-		const myLane = normalizeLane(targetLane);
-
-		if (champLane === myLane) return true;
-
-		for (const [a, b] of FLEX_GROUPS) {
-			if ((champLane === a && myLane === b) || (champLane === b && myLane === a)) {
-				return true;
-			}
-		}
-
-		return false;
-	}
-
 	/**
 	 * Convert a Data Dragon champion ID (e.g., "MasterYi") to a Lolalytics alias (e.g., "masteryi").
 	 */
 	static toLolalytics(ddId: string): string {
-		return ddId.toLowerCase().replace(/['\s.]/g, "");
+		return lolalyticsAlias(ddId);
 	}
 
 	/**
-	 * Convert a lane from LCU format to Lolalytics format.
+	 * Convert a lane from LCU format to Lolalytics format. Null when the position says nothing:
+	 * it used to answer "top", and every unknown role silently got top lane advice.
 	 */
-	static toLolalyticsLane(lcuPosition: string): string {
-		const map: Record<string, string> = {
-			top: "top",
-			jungle: "jungle",
-			middle: "middle",
-			bottom: "bottom",
-			utility: "support",
-		};
-		return map[lcuPosition] ?? "top";
+	static toLolalyticsLane(lcuPosition: string): Lane | null {
+		return toLane(lcuPosition);
 	}
 
 	/** Flush cache to disk (call on shutdown). */

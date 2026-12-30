@@ -97,7 +97,7 @@ export const SUMMONER_SPELLS: Record<string, [number, number]> = {
 	mel:            [4, 12],  // Flash+TP
 	milio:          [4, 7],   // Flash+Heal
 	missfortune:    [4, 21],  // Flash+Barrier
-	monkeyking:     [4, 11],  // Flash+Smite
+	wukong:         [4, 11],  // Flash+Smite
 	mordekaiser:    [4, 14],  // Flash+Ignite
 	morgana:        [4, 14],  // Flash+Ignite
 	naafiri:        [4, 11],  // Flash+Smite

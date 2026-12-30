@@ -1,3 +1,4 @@
+import { toLane } from "./my-lane";
 import type { GamePlayer } from "../types/lol";
 
 /**
@@ -49,7 +50,8 @@ export function assessGameState(
 	let score = clamp(me.scores.kills - me.scores.deaths, -3, 3);
 	score += clamp((teamKills(mine) - teamKills(theirs)) / 3, -3, 3);
 
-	const foe = me.position ? theirs.find((p) => p.position === me.position) : undefined;
+	const lane = toLane(me.position); // "NONE" would match the first enemy without a position
+	const foe = lane ? theirs.find((p) => toLane(p.position) === lane) : undefined;
 	if (foe) {
 		score += clamp((itemValue(me) - itemValue(foe)) / 600, -2, 2);
 		score += clamp(me.level - foe.level, -1, 1);

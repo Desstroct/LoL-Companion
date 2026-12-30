@@ -25,6 +25,7 @@ import { ChampionStats, championStats } from "../services/champion-stats";
 import { getRuneIcon, getSpellIconById } from "../services/lol-icons";
 import { getChampionSpells } from "../services/spell-data";
 import { buildExtras } from "../services/build-extras";
+import { decideLane, toLane, LaneLog, LANE_LABEL, type MyLane } from "../services/my-lane";
 
 const logger = streamDeck.logger.createScope("AutoRune");
 
@@ -183,6 +184,24 @@ async function getKeystoneImage(keystoneId: number): Promise<string | null> {
 	return b64 ? `data:image/png;base64,${b64}` : null;
 }
 
+/**
+ * Lane whose runes a key shows. The client's role wins; the role of the settings only fills in for it.
+ * With `keepRole` (several keys, one role each) the key always shows its own role, but that lane is `sure`,
+ * so applied without a tap, only when it is the one really played.
+ */
+function runeLane(settings: AutoRuneSettings, assigned: string, shares?: Record<string, number>): MyLane | null {
+	const own = settings.keepRole ? toLane(settings.role) : null;
+	if (!own) return decideLane({ assigned, setting: settings.role, shares });
+	const game = decideLane({ assigned, shares });
+	return { lane: own, source: "settings", sure: game?.lane === own };
+}
+
+/** Between drafts: "AUTO", "AUTO/MID" (role used when the client gives none) or "MID" (key kept on its role). */
+function roleLabel(settings: AutoRuneSettings): string {
+	const lane = toLane(settings.role);
+	return !lane ? "AUTO" : settings.keepRole ? LANE_LABEL[lane] : `AUTO/${LANE_LABEL[lane]}`;
+}
+
 /** Name used for the managed rune page in the client */
 const RUNE_PAGE_NAME = "LoL Companion";
 
@@ -193,25 +212,26 @@ export class AutoRune extends SingletonAction<AutoRuneSettings> {
 	private actionStates = new Map<string, AutoRuneState>();
 	/** Last champion previewed from the declared pick, to log it once */
 	private lastPreview = 0;
+	private pollCount = 0;
+	private laneLog = new LaneLog((line) => logger.info(line));
 	/** Tap vs hold on keys */
 	private hold = new HoldDetector((id) => this.longPress(id));
 
 	override onWillAppear(ev: WillAppearEvent<AutoRuneSettings>): void | Promise<void> {
 		this.startPolling();
-		const role = ev.payload.settings.role ?? "auto";
-		const roleLabel = role === "auto" ? "AUTO" : role.toUpperCase();
+		const role = roleLabel(ev.payload.settings);
 		const mode = ev.payload.settings.autoApply ? "Auto" : "Manual";
 		if (ev.action.isDial()) {
 			ev.action.setFeedbackLayout("layouts/auto-rune.json");
 			return ev.action.setFeedback({
-				title: `${mode} Rune · ${roleLabel}`,
+				title: `${mode} Rune · ${role}`,
 				status_text: "",
 				rune_name: "Waiting...",
 				rune_info: "",
 				wr_bar: { value: 0 },
 			});
 		}
-		return ev.action.setTitle(`${mode} Rune\n${roleLabel}`);
+		return ev.action.setTitle(`${mode} Rune\n${role}`);
 	}
 
 	override onWillDisappear(ev: WillDisappearEvent<AutoRuneSettings>): void | Promise<void> {
@@ -284,7 +304,7 @@ export class AutoRune extends SingletonAction<AutoRuneSettings> {
 		if (!s) {
 			s = {
 				lastChampKey: "", lastRunes: [], selectedIndex: 0, applied: false,
-				spells: [], spellsApplied: false, lastSpellLane: "",
+				spells: [], spellsApplied: false, lastLane: "", sure: false, loading: "",
 				runeFetchFailedUntil: 0,
 			};
 			this.actionStates.set(actionId, s);
@@ -337,6 +357,7 @@ export class AutoRune extends SingletonAction<AutoRuneSettings> {
 
 		const phase = await lcuApi.getGameflowPhase();
 		if (phase !== "ChampSelect") {
+			this.laneLog.clear();
 			let hadState = false;
 			for (const s of this.actionStates.values()) {
 				if (s.lastChampKey !== "") hadState = true;
@@ -346,18 +367,18 @@ export class AutoRune extends SingletonAction<AutoRuneSettings> {
 				s.applied = false;
 				s.spells = [];
 				s.spellsApplied = false;
-				s.lastSpellLane = "";
+				s.lastLane = "";
+				s.loading = "";
 			}
 			if (hadState) {
 				for (const a of this.actions) {
 					const s = (await a.getSettings()) as AutoRuneSettings;
-					const role = s.role ?? "auto";
-					const roleLabel = role === "auto" ? "AUTO" : role.toUpperCase();
+					const role = roleLabel(s);
 					const mode = s.autoApply ? "Auto" : "Manual";
 					if (a.isDial()) {
 						await a.setFeedback({
 							keystone_icon: "",
-							title: { value: `${mode} Rune · ${roleLabel}`, color: "#9B59B6" },
+							title: { value: `${mode} Rune · ${role}`, color: "#9B59B6" },
 							status_text: "",
 							rune_name: { value: "Waiting...", color: "#FFFFFF" },
 							rune_info: "",
@@ -365,7 +386,7 @@ export class AutoRune extends SingletonAction<AutoRuneSettings> {
 						});
 					} else {
 						await a.setImage("");
-						await a.setTitle(`${mode} Rune\n${roleLabel}`);
+						await a.setTitle(`${mode} Rune\n${role}`);
 					}
 				}
 			}
@@ -404,26 +425,29 @@ export class AutoRune extends SingletonAction<AutoRuneSettings> {
 		);
 
 		const champAlias = ChampionStats.toLolalytics(champ.id);
+		const aram = gameMode.isARAM();
+		// Without a role from the client, the champion can tell its lane
+		const poll = ++this.pollCount;
+		const shares = aram || toLane(me.assignedPosition) ? undefined : (await championStats.getLaneShares()).get(champKey);
+		if (poll !== this.pollCount) return; // a newer poll, with a newer draft, goes on from here
 
 		for (const a of this.actions) {
 			const s = (await a.getSettings()) as AutoRuneSettings;
 			const state = this.getState(a.id);
 
-			const myPosition = (s.role && s.role !== "auto" ? s.role : null) ?? me.assignedPosition ?? "";
-			const effectivePosition = myPosition;
-			const lane = gameMode.isARAM()
-				? "aram"
-				: ChampionStats.toLolalyticsLane(effectivePosition || "top");
+			const mine = aram ? null : runeLane(s, me.assignedPosition, shares);
+			const lane = aram ? "aram" : mine?.lane ?? "";
+			if (!aram) this.laneLog.note(a.id, mine);
+			state.sure = aram || mine?.sure === true;
 
-
-
-			const champChanged = champKey !== state.lastChampKey;
+			// Another champion, or a role swap: everything belongs to the previous one
+			const champChanged = champKey !== state.lastChampKey || lane !== state.lastLane;
 			// Retry once the cooldown expires if we still have no rune data
-			const shouldRetry = state.lastRunes.length === 0 && Date.now() >= state.runeFetchFailedUntil && state.lastChampKey !== "";
+			const shouldRetry = state.lastRunes.length === 0 && state.loading === "" && Date.now() >= state.runeFetchFailedUntil && lane !== "";
 
 			if (!champChanged && !shouldRetry) {
 				// Same champion — check auto-apply for runes AND spells
-				const shouldAutoApply = s.autoApply;
+				const shouldAutoApply = s.autoApply && state.sure;
 				if (isLocked && shouldAutoApply && (!state.applied || !state.spellsApplied) && state.lastRunes.length > 0) {
 					await this.applyRunesForAction(a, state, s);
 				}
@@ -433,6 +457,7 @@ export class AutoRune extends SingletonAction<AutoRuneSettings> {
 			if (champChanged) {
 				// New champion — reset everything
 				state.lastChampKey = champKey;
+				state.lastLane = lane;
 				state.lastRunes = [];
 				state.selectedIndex = 0;
 				state.applied = false;
@@ -441,39 +466,44 @@ export class AutoRune extends SingletonAction<AutoRuneSettings> {
 				state.runeFetchFailedUntil = 0;
 			}
 
-
+			// No lane, no runes: those of a guessed lane would look just as sure
+			const message = lane === "" ? "Set role" : "Searching...";
 			if (a.isDial()) {
 				await a.setFeedback({
+					keystone_icon: "", spell1_icon: "", spell2_icon: "",
 					title: { value: champ.name, color: "#9B59B6" },
 					status_text: "",
-					rune_name: { value: "Searching...", color: "#FFFFFF" },
-					rune_info: "",
+					rune_name: { value: message, color: "#FFFFFF" },
+					rune_info: lane === "" ? { value: "No role given", color: "#E67E22" } : "",
 					wr_bar: { value: 0 },
 				});
 			} else {
-				await a.setTitle(`${champ.name}\nSearching...`);
+				await a.setImage("");
+				await a.setTitle(`${champ.name}\n${message}`);
+			}
+			if (lane === "") {
+				state.loading = "";
+				continue;
 			}
 
-			// Cooldown: back off 30s after a failed fetch instead of hammering every 3s
-			if (Date.now() < state.runeFetchFailedUntil) continue;
+			const request = `${champKey}:${lane}`;
+			state.loading = request;
+			/** Another champion, a role swap or the end of the draft made this answer useless */
+			const late = (): boolean => state.loading !== request;
 
 			try {
 				// The runes do not depend on the opponent (the endpoint returns the same pages whatever
 				// the matchup), so nothing here reacts to enemy picks: reacting used to reset your
 				// selected page and re-apply the runes every time an enemy locked in.
 				const dataLane = lane === "aram" ? await championStats.getAramLane(champAlias) : lane;
-				state.lastRunes = await runeData.getRecommendedRunes(champAlias, dataLane);
+				const runes = dataLane ? await runeData.getRecommendedRunes(champAlias, dataLane) : [];
+				if (late()) continue;
 
 				// Champion-specific spells, with lane-aware fallback.
-				// Re-fetch spells if lane changed (e.g. role swap during champ select).
-				if (state.spells.length === 0 || state.lastSpellLane !== lane) {
-					if (state.lastSpellLane && state.lastSpellLane !== lane) {
-						logger.info(`Lane changed ${state.lastSpellLane} → ${lane}, refreshing spells`);
-						state.spellsApplied = false;
-					}
-					state.lastSpellLane = lane;
+				if (state.spells.length === 0) {
 					// Current patch and lane first, the static table when there is no data
 					const live = lane === "aram" ? null : (await buildExtras.get(champAlias, lane))?.spells;
+					if (late()) continue;
 					const champSpells = live ?? getChampionSpells(champ.id, lane);
 					if (champSpells) {
 						state.spells = [{ ids: champSpells, winRate: 0, pickRate: 0, games: 0, source: "most_common" as const }];
@@ -484,11 +514,15 @@ export class AutoRune extends SingletonAction<AutoRuneSettings> {
 					}
 				}
 
+				state.lastRunes = runes;
+				state.loading = "";
+				if (runes.length === 0) state.runeFetchFailedUntil = Date.now() + 30_000;
+
 				if (state.lastRunes.length > 0) {
 					logger.info(`Runes for ${champ.name} ${lane}: ${state.lastRunes[0].keystoneName} (${state.lastRunes[0].winRate}%)`);
 
 					// Auto-apply only when champion is locked
-					if (isLocked && s.autoApply) {
+					if (isLocked && s.autoApply && state.sure) {
 						await this.applyRunesForAction(a, state, s);
 					}
 				}
@@ -496,6 +530,8 @@ export class AutoRune extends SingletonAction<AutoRuneSettings> {
 				await this.renderAction(a, state, s);
 			} catch (e) {
 				logger.error(`Failed to get runes: ${e}`);
+				if (late()) continue;
+				state.loading = "";
 				// Back off 30s before retrying — avoids hammering the API on repeated failures
 				state.runeFetchFailedUntil = Date.now() + 30_000;
 			}
@@ -512,21 +548,24 @@ export class AutoRune extends SingletonAction<AutoRuneSettings> {
 		const rune = state.lastRunes[state.selectedIndex];
 		const champ = state.lastChampKey ? dataDragon.getChampionByKey(state.lastChampKey) : null;
 		const champName = champ?.name ?? "?";
-		const mode = settings.autoApply ? "Auto" : "Manual";
+		// "Tap": automatic, but nothing confirms that this lane is the one played
+		const applies = !settings.autoApply ? "Manual" : state.sure ? "Auto" : "Tap";
+		const lane = toLane(state.lastLane);
+		const mode = lane ? `${applies} · ${LANE_LABEL[lane]}` : applies;
 
 		if (!rune) {
 			if (a.isDial()) {
 				await a.setFeedback({
 					keystone_icon: "",
-					title: { value: `${champName} · ${mode}`, color: "#9B59B6" },
+					title: { value: champName, color: "#9B59B6" },
 					status_text: "",
 					rune_name: { value: "No data", color: "#FFFFFF" },
-					rune_info: "",
+					rune_info: lane ? LANE_LABEL[lane] : "",
 					wr_bar: { value: 0 },
 				});
 			} else {
 				await a.setImage("");
-				await a.setTitle(`${champName}\nNo data`);
+				await a.setTitle(`${champName}\nNo data${lane ? ` ${LANE_LABEL[lane]}` : ""}`);
 			}
 			return;
 		}
@@ -552,7 +591,9 @@ export class AutoRune extends SingletonAction<AutoRuneSettings> {
 			spellIds[1] ? getSpellIconById(spellIds[1]) : Promise.resolve(null),
 		]);
 
-		const shortChamp = champName.length > 10 ? champName.slice(0, 9) + "…" : champName;
+		// The title is 88 px wide: "Aurel…·MID"
+		const maxChamp = lane ? 7 : 10;
+		const shortChamp = (champName.length > maxChamp ? champName.slice(0, maxChamp - 1) + "…" : champName) + (lane ? `·${LANE_LABEL[lane]}` : "");
 
 		if (a.isDial()) {
 			// Dial title + rune name turn green when applied for clear visual feedback
@@ -562,7 +603,10 @@ export class AutoRune extends SingletonAction<AutoRuneSettings> {
 			// ≈ it is within the margin of error (no reason to prefer it)
 			let statusLabel = state.applied ? "✓" : "";
 			let statusColor = fullyApplied ? GREEN : state.applied ? "#F1C40F" : "#555555";
-			if (!state.applied && rune.edge) {
+			if (!state.applied && applies === "Tap") {
+				statusLabel = "Tap";
+				statusColor = "#E67E22";
+			} else if (!state.applied && rune.edge) {
 				statusLabel = rune.edge === "real" ? "▲" : "≈";
 				statusColor = rune.edge === "real" ? GREEN : "#888888";
 			}
@@ -718,14 +762,21 @@ interface AutoRuneState {
 	spells: SummonerSpellCombo[];
 	/** Whether summoner spells have been applied */
 	spellsApplied: boolean;
-	/** Lane used to fetch current spell data — reset spells when lane changes */
-	lastSpellLane: string;
+	/** Lane of the runes and spells: "aram", or "" when unknown. A change reloads both */
+	lastLane: string;
+	/** The lane is confirmed: automatic application is allowed */
+	sure: boolean;
+	/** Champion and lane being loaded; an answer for anything else is dropped */
+	loading: string;
 	/** Don't retry rune fetch before this timestamp (ms) — backoff after failure */
 	runeFetchFailedUntil: number;
 }
 
 type AutoRuneSettings = {
+	/** Used when the client gives no role; "auto" = none */
 	role?: string;
+	/** Always show the runes of `role` on this key: for several keys with one role each */
+	keepRole?: boolean;
 	/** When true, runes are applied automatically when a champion is locked */
 	autoApply?: boolean;
 	/** When true, summoner spells are also applied automatically (defaults to true) */

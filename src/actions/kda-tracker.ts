@@ -8,6 +8,7 @@ import streamDeck from "@elgato/streamdeck";
 import { gameClient } from "../services/game-client";
 import { getChampionIconByName } from "../services/lol-icons";
 import { numPref } from "../services/prefs";
+import { toLane } from "../services/my-lane";
 
 const logger = streamDeck.logger.createScope("KdaTracker");
 
@@ -104,10 +105,11 @@ export class KdaTracker extends SingletonAction {
 		const csPerMin = csRate !== null ? csRate.toFixed(1) : "—";
 
 		// CS/min benchmark color by role (laners: 8/6, jungle: 7/5.5).
-		// Neutral for supports (no CS benchmark) and before 4 min (numbers too noisy).
+		// Neutral for supports (no CS benchmark), without a known lane, and before 4 min (numbers too noisy).
 		let csColor = "#AAAAAA";
-		if (csRate !== null && gameTimeMinutes >= 4 && me.position !== "UTILITY") {
-			const jungle = me.position === "JUNGLE";
+		const lane = toLane(me.position);
+		if (csRate !== null && gameTimeMinutes >= 4 && lane !== null && lane !== "support") {
+			const jungle = lane === "jungle";
 			const good = numPref(jungle ? "csGoodJungle" : "csGoodLaner");
 			const ok = Math.min(numPref(jungle ? "csOkJungle" : "csOkLaner"), good);
 			csColor = csRate >= good ? "#2ECC71" : csRate >= ok ? "#F1C40F" : "#E74C3C";

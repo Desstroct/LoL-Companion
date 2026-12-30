@@ -108,7 +108,7 @@ export const SKILL_ORDERS: Record<string, SkillOrderEntry> = {
 	mel:           { order: "QEW", packed: 132114131343322, wr: 46.57 },
 	milio:         { order: "EWQ", packed: 321334323242211, wr: 53.26 },
 	missfortune:   { order: "QWE", packed: 123114121242233, wr: 52.21 },
-	monkeyking:    { order: "QEW", packed: 312114131343322, wr: 53.57 },
+	wukong:        { order: "QEW", packed: 312114131343322, wr: 53.57 },
 	mordekaiser:   { order: "QEW", packed: 132114131343322, wr: 50.54 },
 	morgana:       { order: "QWE", packed: 123114121242233, wr: 51.37 },
 	naafiri:       { order: "QEW", packed: 132114131343322, wr: 51.63 },

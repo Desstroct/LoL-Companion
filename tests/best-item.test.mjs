@@ -1,30 +1,29 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { loadTs, fixture } from "./helpers/load.mjs";
-import { STREAMDECK, dataDragonStub, itemId } from "./helpers/stubs.mjs";
+import { dataDragonStub, itemId, champKey } from "./helpers/stubs.mjs";
+import { SDK, deferred, logs, settle } from "./helpers/actions.mjs";
 
 // The whole action, polled on simulated games: what the dial really shows.
-globalThis.__sd = { store: {}, writes: [], listener: null, logs: [] };
 const items = fixture("items.json").items;
 const { compactPaths } = await loadTs("src/services/item-paths.ts");
 const boots = (id) => !!items[id]?.tags.includes("Boots") && items[id].gold.purchasable;
 const paths = compactPaths(fixture("itemsets.json")["jinx-bottom"], boots);
 const STEELCAPS = itemId("Plated Steelcaps"), GREAVES = itemId("Berserker's Greaves");
-const FIXED = [itemId("Infinity Edge"), GREAVES, itemId("Bloodthirster"), itemId("Lord Dominik's Regards"), itemId("Guardian Angel"), itemId("Mortal Reminder")];
+const FIXED = [itemId("Infinity Edge"), GREAVES, itemId("Bloodthirster"), itemId("Lord Dominik's Regards"), itemId("Guardian Angel"), itemId("Runaan's Hurricane")];
 
-const SDK = `${STREAMDECK}
-export const action = () => (c) => c;
-export class SingletonAction { get actions() { return globalThis.__actions; } }`;
+const { laneMemory } = globalThis.__myLane = await loadTs("src/services/my-lane.ts");
 const { BestItem } = await loadTs("src/actions/best-item.ts", {
+  "my-lane": "export const { decideLane, laneMemory, toLane, LaneLog } = globalThis.__myLane;", // the same memory as the test
   "@elgato/streamdeck": SDK,
   "data-dragon": dataDragonStub().replace("isReady:", `getDefensiveBootsId: (t) => t === "ad" ? ${STEELCAPS} : ${itemId("Mercury's Treads")}, getItemComponents: () => [], isReady:`),
   "game-client": "export const gameClient = { getAllData: async () => globalThis.__game, findMe: (d) => d.allPlayers[0] };",
-  "game-mode": "export const gameMode = { isARAM: () => false };",
-  "item-builds": `export class ItemBuilds { static toLolalyticsLane() { return "bottom"; } static toAlias(n) { return n.toLowerCase(); } }
-export const itemBuilds = { getBuild: async (...a) => { globalThis.__asked = a; return globalThis.__build; } };`,
+  "game-mode": "export const gameMode = { isARAM: () => globalThis.__mode === 'ARAM', isArena: () => globalThis.__mode === 'CHERRY' };",
+  "item-builds": `export class ItemBuilds { static toAlias(n) { return n.toLowerCase(); } }
+export const itemBuilds = { getBuild: async (...a) => { globalThis.__asked = a; return globalThis.__byLane?.[a[1]] ?? globalThis.__build; } };`,
   "lol-icons": "export const getItemIcon = async () => null; export const prefetchItemIcons = () => {};",
-  prefs: "export const flagPref = (k) => (globalThis.__flags ?? {})[k] ?? true;",
-  "champion-stats": `export const championStats = {}; export const getDamageType = () => "mixed";`,
+  prefs: "export const flagPref = (k) => (globalThis.__flags ?? {})[k] ?? true; export const getPref = async () => globalThis.__role;",
+  "champion-stats": `export const championStats = { getLaneShares: async () => globalThis.__shares ?? new Map(), getAramLane: async () => null }; export const getDamageType = () => "mixed";`,
 });
 
 const player = (championName, team, owned = [], o = {}) => ({
@@ -85,8 +84,92 @@ test("Magical Footwear: no boots proposed while waiting for the free ones", asyn
   assert.notEqual((await show({ mine, runes: [8304] })).item_name, "Berserker's Greav…");
 });
 
+test("a charged item counts as the one bought: no Manamune for the owner of Muramana", async () => {
+  const other = FIXED.filter((id) => id !== firstId);
+  const saved = FIXED.splice(0, FIXED.length, 3004, ...other.slice(0, 5));
+  globalThis.__flags = { conditionalItems: false };
+  assert.equal((await show({ mine: [DORAN] })).item_name, "?3004"); // Manamune, not in the pinned items
+  assert.notEqual((await show({ mine: [DORAN, 3042] })).item_name, "?3004"); // Manamune, not in the pinned items
+  globalThis.__flags = {};
+  FIXED.splice(0, FIXED.length, ...saved);
+});
+
+test("an item the shop refuses next to an owned one is never the next purchase", async () => {
+  const saved = FIXED.splice(0, FIXED.length, itemId("Lord Dominik's Regards"), GREAVES, itemId("Mortal Reminder"), itemId("Infinity Edge"));
+  globalThis.__flags = { conditionalItems: false };
+  assert.equal((await show({ mine: [saved[3], GREAVES] })).item_name, "Infinity Edge");
+  globalThis.__flags = {};
+  FIXED.splice(0, FIXED.length, ...saved);
+});
+
 test("a build from too few games says so on every view", async () => {
   assert.match((await show({ thin: true })).title, /LOW DATA/);
   assert.match((await show({ thin: true, mine: [DORAN] })).title, /LOW DATA/);
   assert.doesNotMatch((await show({ mine: [DORAN] })).title, /LOW DATA/);
+});
+
+// ── Which lane the build is for ──
+/** Poll one action on a game where the position of Jinx is what the game says. */
+async function onLane(position, { action = new BestItem(), role, shares, mode } = {}) {
+  const shown = {};
+  globalThis.__actions = [{ id: "d", isDial: () => true, isKey: () => false, setFeedback: async (f) => Object.assign(shown, f) }];
+  Object.assign(globalThis, { __asked: null, __role: role, __shares: shares, __mode: mode });
+  globalThis.__build = { startingItems: [DORAN], fullBuild: FIXED, paths, style: "ad", boots: {}, thin: false };
+  globalThis.__game = {
+    allPlayers: [{ ...player("Jinx", "ORDER", [DORAN]), position }],
+    activePlayer: { currentGold: 0, fullRunes: { generalRunes: [], primaryRuneTree: { id: 8000 }, secondaryRuneTree: { id: 8300 } } },
+    gameData: { gameTime: 900 }, events: { Events: [] },
+  };
+  try { await action.updateAll(); } finally { Object.assign(globalThis, { __role: undefined, __shares: undefined, __mode: undefined }); }
+  return { shown, lane: globalThis.__asked?.[1] ?? null };
+}
+const JINX = new Map([[champKey("Jinx"), { bottom: 0.99, middle: 0.01 }]]);
+
+test("the lane of the game is used, an unknown one is never top", async () => {
+  assert.equal((await onLane("BOTTOM", { role: "middle" })).lane, "bottom");
+  assert.equal((await onLane("UTILITY")).lane, "support");
+  for (const nothing of ["", "NONE"]) {
+    const { lane, shown } = await onLane(nothing);
+    assert.equal(lane, null);
+    assert.equal(shown.item_name, "Role unknown");
+    assert.equal(shown.item_icon, "");
+    assert.equal((await onLane(nothing, { shares: JINX })).lane, "bottom", "Jinx has one lane");
+    assert.equal((await onLane(nothing, { shares: JINX, role: "middle" })).lane, "bottom", "whatever role was left in the settings");
+    assert.equal((await onLane(nothing, { role: "middle" })).lane, "middle", "the settings are all there is");
+  }
+  assert.ok(logs("BestItem").includes("Lane: bottom (champion)"));
+});
+
+test("the lane of the champ select fills in for the game, for that champion only", async () => {
+  laneMemory.observe(Number(champKey("Jinx")), "utility");
+  assert.equal((await onLane("", { shares: JINX })).lane, "support");
+  assert.equal((await onLane("MIDDLE")).lane, "middle", "the game itself comes first");
+  laneMemory.observe(Number(champKey("Ahri")), "utility");
+  assert.equal((await onLane("", { shares: JINX })).lane, "bottom");
+  laneMemory.forget();
+});
+
+test("Arena shows no Summoner's Rift build, ARAM none without a known lane", async () => {
+  const arena = await onLane("", { shares: JINX, mode: "CHERRY" });
+  assert.equal(arena.lane, null);
+  assert.match(arena.shown.item_name, /Arena/);
+  const aram = await onLane("", { shares: JINX, mode: "ARAM" });
+  assert.equal(aram.lane, null);
+  assert.equal(aram.shown.item_name, "No data");
+});
+
+test("a build still loading for the previous lane is not taken for the new one", async () => {
+  const slow = deferred();
+  const other = { startingItems: [DORAN], fullBuild: [itemId("Rabadon's Deathcap"), ...FIXED.slice(1)], paths: undefined, style: "ap", boots: {}, thin: false };
+  globalThis.__byLane = { middle: slow.promise };
+  const action = new BestItem();
+  const old = onLane("MIDDLE", { action });
+  await settle();
+  const now = await onLane("BOTTOM", { action });
+  slow.resolve(other);
+  await old;
+  globalThis.__byLane = undefined;
+  assert.equal(now.lane, "bottom");
+  assert.deepEqual(action.getState("d").currentBuild.fullBuild, FIXED);
+  assert.notEqual((await onLane("BOTTOM", { action })).shown.item_name, "Rabadon's Deathcap");
 });

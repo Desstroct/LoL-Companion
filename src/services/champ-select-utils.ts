@@ -1,19 +1,20 @@
 import { dataDragon } from "./data-dragon";
 import { ChampionStats } from "./champion-stats";
-import type { LaneShares } from "./draft-scoring";
+import { laneOdds, type LaneShares } from "./draft-scoring";
+import { toLane } from "./my-lane";
 import type { lcuApi } from "./lcu-api";
 
 type ChampSelectSession = NonNullable<Awaited<ReturnType<typeof lcuApi.getChampSelectSession>>>;
 type TeamMember = ChampSelectSession["theirTeam"][0];
 
-/** An enemy is taken as the lane opponent from this share of their games in the lane. */
-const MIN_LANE_SHARE = 0.35;
+/** An enemy is taken as the lane opponent from this probability, all visible enemies considered. */
+const MIN_LANE_ODDS = 0.6;
 
 /**
  * Find the enemy laner matching your position in champion select.
  *
  * 1. Direct assignedPosition match (most reliable, but drafts usually hide it)
- * 2. The enemy who plays this lane the most, if they really play it (`shares`).
+ * 2. The enemy who most probably plays this lane, given the others (`shares`).
  *    Without lane data, Data Dragon tags decide; they call Jarvan or Shyvana a top laner.
  *
  * Returns null rather than a doubtful opponent: a wrong one gives picks built on a handful of games.
@@ -23,11 +24,12 @@ export function findEnemyLaner(
 	myPosition: string,
 	shares: LaneShares = new Map(),
 ): { player: TeamMember; alias: string; name: string } | null {
-	if (!myPosition) return null;
+	const myLane = toLane(myPosition);
+	if (!myLane) return null;
 
 	// Strategy 1: Direct assignedPosition match
 	const directMatch = session.theirTeam.find(
-		(p) => p.assignedPosition === myPosition && p.championId > 0,
+		(p) => toLane(p.assignedPosition) === myLane && p.championId > 0,
 	);
 	if (directMatch) {
 		const champ = dataDragon.getChampionByKey(String(directMatch.championId));
@@ -39,19 +41,20 @@ export function findEnemyLaner(
 	// Strategy 2: lane inference
 	// Pick the enemy whose champion best fits our lane, skipping enemies already
 	// assigned to a different position (they belong to another lane).
-	const myLane = ChampionStats.toLolalyticsLane(myPosition);
+	const visible = session.theirTeam.filter((p) => p.championId > 0);
+	const odds = shares.size > 0
+		? laneOdds(visible.map((p) => ({ key: String(p.championId), lane: toLane(p.assignedPosition) ?? undefined })), myLane, shares)
+		: [];
 	let bestScore = 0;
 	let bestResult: { player: TeamMember; alias: string; name: string } | null = null;
 
-	for (const enemy of session.theirTeam) {
-		if (enemy.championId <= 0) continue;
-		if (enemy.assignedPosition && enemy.assignedPosition !== myPosition) continue;
+	for (const [i, enemy] of visible.entries()) {
+		if (toLane(enemy.assignedPosition)) continue; // known, and not ours
 
 		const champ = dataDragon.getChampionByKey(String(enemy.championId));
 		if (!champ) continue;
 
-		const share = shares.get(champ.key)?.[myLane] ?? 0;
-		const score = shares.size > 0 ? (share >= MIN_LANE_SHARE ? share : 0) : championLaneScore(champ.tags, myLane);
+		const score = shares.size > 0 ? (odds[i] >= MIN_LANE_ODDS ? odds[i] : 0) : championLaneScore(champ.tags, myLane);
 		if (score > bestScore) {
 			bestScore = score;
 			bestResult = { player: enemy, alias: ChampionStats.toLolalytics(champ.id), name: champ.name };

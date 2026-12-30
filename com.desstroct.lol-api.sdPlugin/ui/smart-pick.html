@@ -17,9 +17,9 @@
         </div>
     </div>
 
-    <sdpi-item label="Your Role">
-        <sdpi-select setting="role">
-            <option value="auto">Auto (detect from lobby)</option>
+    <sdpi-item label="Fallback role">
+        <sdpi-select setting="smartPickRole" global>
+            <option value="auto">Auto (none)</option>
             <option value="top">Top</option>
             <option value="jungle">Jungle</option>
             <option value="middle">Mid</option>
@@ -27,6 +27,7 @@
             <option value="utility">Support</option>
         </sdpi-select>
     </sdpi-item>
+    <div class="hint">The role the League client gives you for this game always wins, role swaps included. The role above is used only when the client gives none (blind pick, custom games). It is shared by all Smart Pick keys, and Best Item uses it too. If you set none, the lane comes from the champion you hover when it is clear; otherwise the key shows "Set role". The title always names the lane used: TOP, JGL, MID, BOT, SUP.</div>
 
     <hr class="lol-sep" />
 

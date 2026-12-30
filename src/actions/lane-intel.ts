@@ -10,6 +10,7 @@ import { gameMode } from "../services/game-mode";
 import { getChampionIconByName } from "../services/lol-icons";
 import type { GamePlayer } from "../types/lol";
 import { numPref } from "../services/prefs";
+import { toLane } from "../services/my-lane";
 import { duelRecord, formatDuel, isFed, type DuelRecord } from "../services/lane-events";
 
 const logger = streamDeck.logger.createScope("LaneIntel");
@@ -231,8 +232,9 @@ export class LaneIntel extends SingletonAction {
 
 	/** Find the enemy player assigned to the same position as us. */
 	private findEnemyLaner(me: GamePlayer, allPlayers: GamePlayer[]): GamePlayer | null {
-		if (!me.position || me.position === "") return null;
-		return allPlayers.find((p) => p.team !== me.team && p.position === me.position) ?? null;
+		const lane = toLane(me.position); // "NONE" would match the first enemy without a position
+		if (!lane) return null;
+		return allPlayers.find((p) => p.team !== me.team && toLane(p.position) === lane) ?? null;
 	}
 
 	/** Total shop value of a player's current items (gold-lead proxy). */

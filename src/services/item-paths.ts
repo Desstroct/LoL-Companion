@@ -168,6 +168,11 @@ export function planPath(
 				return kind === opts.style || kind === "generic";
 			});
 			if (fit.length > 0) pool = fit;
+			// Items of no style (tank ones) fit any: AP Malphite was given Sunfire with Sorcerer's Shoes.
+			// They wait when the style itself is really played from here.
+			const exact = fit.filter((c) => opts.classify([...current, c.item]) === opts.style);
+			const games = exact.reduce((s, c) => s + c.games, 0);
+			if (games >= minGames && games >= total * MIN_EXACT_SHARE) pool = exact;
 		}
 
 		// The most played option wins by default. A less played one only replaces it when its win rate is
@@ -190,6 +195,9 @@ export function planPath(
 	}
 	return out;
 }
+
+/** Share of the games from which the items of the style itself are preferred to neutral ones. */
+const MIN_EXACT_SHARE = 0.2;
 
 const universeCache = new WeakMap<PathData, Set<number>>();
 

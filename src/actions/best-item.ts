@@ -18,14 +18,16 @@ import type { ItemBuild } from "../services/item-builds";
 import { dataDragon } from "../services/data-dragon";
 import { getItemIcon, prefetchItemIcons } from "../services/lol-icons";
 import { HoldDetector } from "../services/hold";
-import { flagPref } from "../services/prefs";
+import { flagPref, getPref } from "../services/prefs";
 import { assessGameState, adaptOrderToState, type GameState } from "../services/game-state";
 import { cachedUniverse, itemPopularity, mergePlan, planPath, PATH_MAX_DEPTH, type PathStep } from "../services/item-paths";
 import { suggest, placeItem, NEED_TAG, type Suggestion } from "../services/situational";
+import { boughtAs, withoutExclusive, wrongStyle } from "../services/item-rules";
 import { itemLookups, readEnemyNeeds } from "../services/enemy-needs";
 import { championStats } from "../services/champion-stats";
 import { countItems, itemProgress, type ItemInfoOf } from "../services/item-progress";
 import { detectBuildStyle } from "../services/build-style";
+import { decideLane, laneMemory, toLane, LaneLog } from "../services/my-lane";
 
 const logger = streamDeck.logger.createScope("BestItem");
 
@@ -67,6 +69,10 @@ export class BestItem extends SingletonAction {
 	/** Tap vs hold on keys and the dial push */
 	private hold = new HoldDetector((id) => this.backToAuto(id));
 	private buildPromise: Promise<ItemBuild | null> | null = null;
+	/** Champion, lane and style `buildPromise` is loading */
+	private buildRequest = "";
+	private pollCount = 0;
+	private laneLog = new LaneLog((line) => logger.info(line));
 	/** Cooldown after a failed build fetch (stop infinite retry spam) */
 	private buildFailedUntil = 0;
 	/** How the game is going; kept between polls for the hysteresis */
@@ -177,6 +183,36 @@ export class BestItem extends SingletonAction {
 		}
 	}
 
+	/**
+	 * Lane of the local player: the one shown by the game, else the one of the champ select, else the role
+	 * chosen in Smart Pick or the lane this champion is clearly played in. Null rather than a guess.
+	 */
+	private async findLane(me: GamePlayer): Promise<string | null> {
+		const champKey = dataDragon.getChampionByName(me.championName)?.key;
+		const remembered = laneMemory.recall(champKey);
+		const needsHelp = !toLane(me.position) && !remembered;
+		const mine = decideLane({
+			assigned: me.position,
+			remembered,
+			setting: needsHelp ? await getPref("smartPickRole") : null,
+			shares: needsHelp && champKey ? (await championStats.getLaneShares()).get(champKey) : undefined,
+		});
+		this.laneLog.note("game", mine);
+		return mine?.lane ?? null;
+	}
+
+	/** Replace what is on screen by a message, without any item left beside it. */
+	private async showMessage(text: string, hint: string, keyTitle: string): Promise<void> {
+		for (const a of this.actions) {
+			if (a.isDial()) {
+				await a.setFeedback({ item_icon: "", title: { value: "BEST ITEM", color: "#FFD700" }, item_name: text, cost_text: "", gold_bar: { value: 0 }, status_text: hint });
+			} else {
+				await a.setImage("");
+				await a.setTitle(keyTitle);
+			}
+		}
+	}
+
 	private async updateAll(): Promise<void> {
 		const allData = await gameClient.getAllData();
 
@@ -184,6 +220,7 @@ export class BestItem extends SingletonAction {
 		if (!allData) {
 			// Reset state for next game
 			this.buildFailedUntil = 0;
+			this.laneLog.clear();
 			this.gameState = "even";
 			for (const s of this.actionStates.values()) {
 				if (s.currentChampion) {
@@ -227,18 +264,33 @@ export class BestItem extends SingletonAction {
 			return;
 		}
 
+		// Other maps, other items: a Summoner's Rift build would be wrong there
+		if (gameMode.isArena()) return this.showMessage("N/A in Arena", "", "Best Item\nN/A Arena");
+
 		// DataDragon needed for alias lookup, patch version, and item names.
 		// On plugin restart it may still be initializing — skip until ready.
 		if (!dataDragon.isReady()) return;
 
 		// ── Fetch build if not loaded yet (shared across instances — same champion) ──
 		const champName = me.championName;
-		const lane = gameMode.isARAM() ? "aram" : ItemBuilds.toLolalyticsLane(me.position);
 
 		// Guard: if champion name isn't available yet (loading screen), skip
 		if (!champName || champName === "") {
 			logger.debug("Champion name not available yet, skipping build fetch");
 			return;
+		}
+
+		const poll = ++this.pollCount;
+		const lane = gameMode.isARAM() ? "aram" : await this.findLane(me);
+		if (poll !== this.pollCount) return; // a newer poll goes on from here
+		if (!lane) {
+			// The items of a guessed lane would look just as sure
+			for (const s of this.actionStates.values()) {
+				s.currentChampion = null;
+				s.currentLane = null;
+				s.currentBuild = null;
+			}
+			return this.showMessage("Role unknown", "Set it in Smart Pick", "Best Item\nRole ?");
 		}
 
 		// Detect AP/AD style from items the player already owns, with rune fallback
@@ -247,8 +299,9 @@ export class BestItem extends SingletonAction {
 		// Rune trees can still be absent for a few ticks after the game starts —
 		// fall back to item-only detection instead of crashing the poll loop
 		const fullRunes = allData.activePlayer.fullRunes;
+		const myItems = me.items.map((i) => ({ ...i, itemID: boughtAs(i.itemID) }));
 		const { style: detectedStyle, weak: weakStyle } = detectBuildStyle(
-			me.items,
+			myItems,
 			fullRunes?.primaryRuneTree?.id ?? 0,
 			fullRunes?.secondaryRuneTree?.id ?? 0,
 			itemLookups.tagsOf,
@@ -256,8 +309,8 @@ export class BestItem extends SingletonAction {
 		);
 		// Magical Footwear gives free boots later and forbids buying any before that
 		const waitsForBoots = (fullRunes?.generalRunes ?? []).some((r) => r.id === MAGICAL_FOOTWEAR)
-			&& !me.items.some((i) => itemLookups.tagsOf(i.itemID).includes("Boots"));
-		const ownedCounts = countItems(me.items);
+			&& !myItems.some((i) => itemLookups.tagsOf(i.itemID).includes("Boots"));
+		const ownedCounts = countItems(myItems);
 
 		// Detect enemy team's damage type from their actual in-game items
 		const enemies = allData.allPlayers.filter(p => p.team !== me.team);
@@ -275,7 +328,9 @@ export class BestItem extends SingletonAction {
 
 			const champChanged = champName !== state.currentChampion || lane !== state.currentLane;
 			const styleChanged = detectedStyle !== state.currentStyle || weakStyle !== state.weakStyle;
-			const needsFetch = champChanged || styleChanged || (!state.currentBuild && !this.buildPromise);
+			// A build on its way for another champion, lane or style must not be taken for this one
+			const request = `${champName}:${lane}:${detectedStyle}:${weakStyle}`;
+			const needsFetch = champChanged || styleChanged || (!state.currentBuild && !(this.buildPromise && this.buildRequest === request));
 
 			if (needsFetch) {
 				state.currentChampion = champName;
@@ -292,36 +347,40 @@ export class BestItem extends SingletonAction {
 					state.browseIndex = lane === "support" || lane === "aram" ? -1 : 0;
 				}
 
-				// Cooldown: skip refetch if we recently failed (15s) — but always retry on style change
-				if (!styleChanged && Date.now() < this.buildFailedUntil) {
+				// Cooldown: skip refetch if we recently failed (15s) — but always retry on a champion, lane or style change
+				if (!styleChanged && !champChanged && Date.now() < this.buildFailedUntil) {
 					if (!state.currentBuild) continue; // nothing to show — skip render too
 					// else: fall through to render the existing build
-				} else if (!this.buildPromise) {
-					// Only show "Loading..." when there is nothing to display yet
-					if (!state.currentBuild) {
-						if (a.isDial()) {
-							await a.setFeedback({ item_name: "Loading build...", cost_text: "", status_text: "" });
-						} else {
-							await a.setTitle("Best Item\nLoading...");
-						}
-					}
+				} else if (!this.buildPromise || this.buildRequest !== request) {
+					this.buildRequest = request;
 
 					const alias = ItemBuilds.toAlias(champName);
-					const dataLane = lane === "aram" ? championStats.getAramLane(alias) : Promise.resolve(lane);
-					this.buildPromise = dataLane.then((l) => itemBuilds.getBuild(alias, l, detectedStyle ?? undefined, weakStyle)).catch((e) => {
+					const dataLane = lane === "aram" ? championStats.getAramLane(alias) : Promise.resolve<string | null>(lane);
+					this.buildPromise = dataLane.then((l) => (l ? itemBuilds.getBuild(alias, l, detectedStyle ?? undefined, weakStyle) : null)).catch((e) => {
 						logger.error(`Failed to fetch build: ${e}`);
 						return null;
 					});
+					// Only show "Loading..." when there is nothing to display yet
+					if (!state.currentBuild) {
+						if (a.isDial()) {
+							await a.setFeedback({ item_icon: "", item_name: "Loading build...", cost_text: "", status_text: "" });
+						} else {
+							await a.setImage("");
+							await a.setTitle("Best Item\nLoading...");
+						}
+					}
 				}
 
-				if (this.buildPromise) {
+				const loading = this.buildRequest === request ? this.buildPromise : null;
+				if (loading) {
 					try {
-						const build = await this.buildPromise;
+						const build = await loading;
+						if (this.buildRequest !== request) continue; // the lane or the style changed meanwhile
 
 						if (build) {
 							// Distribute build — start on starting items (except support)
 							for (const s of this.actionStates.values()) {
-								if (s.currentChampion === champName && s.currentLane === lane) {
+								if (s.currentChampion === champName && s.currentLane === lane && s.currentStyle === detectedStyle && s.weakStyle === weakStyle) {
 									s.currentBuild = build;
 									s.autoTransitioned = false;
 									s.browseIndex = lane === "support" || lane === "aram" ? -1 : 0;
@@ -340,7 +399,7 @@ export class BestItem extends SingletonAction {
 							}
 						}
 					} finally {
-						this.buildPromise = null;
+						if (this.buildPromise === loading) this.buildPromise = null;
 					}
 				}
 			}
@@ -350,13 +409,18 @@ export class BestItem extends SingletonAction {
 			// ── Determine which item to display ──
 			// The style the build really follows (a rune guess can be refused, see build-style.ts)
 			const style = state.currentBuild.style ?? null;
-			const playerItemIds = new Set(me.items.map((i) => i.itemID));
+			const playerItemIds = new Set(myItems.map((i) => i.itemID));
 			const playerGold = allData.activePlayer.currentGold;
 
 			// Adapt boots to enemy damage type when player hasn't bought boots yet
 			// Conditional path: the next items follow what is actually owned (see item-paths.ts)
 			const plan = flagPref("conditionalItems") ? planBuild(state.currentBuild, style, playerItemIds) : null;
-			const rawBuild = plan ? plan.build : state.currentBuild.fullBuild;
+			const rawBuild = withoutExclusive(
+				plan ? plan.build : state.currentBuild.fullBuild,
+				[...playerItemIds],
+				(id) => isItemOwned(id, playerItemIds),
+				spareItems(state.currentBuild, style),
+			);
 			const planShare = new Map((plan?.steps ?? []).map((s) => [s.item, s.share] as const));
 			const playerHasBoots = [...playerItemIds].some((id) => getTier2Boots().has(id));
 			const bootsAdapted = (!playerHasBoots && enemyType)
@@ -381,7 +445,7 @@ export class BestItem extends SingletonAction {
 			// One log line whenever the way the build was decided changes: lets one game show which
 			// parts (path, safe reorder, situational swap) really fired
 			const decision = [
-				state.currentChampion,
+				`${state.currentChampion}${style ? ` ${style.toUpperCase()}` : ""}`,
 				plan ? `path(${plan.steps.length} steps)` : state.currentBuild.paths ? "fixed(no plan)" : "fixed(no path data)",
 				`state=${this.gameState}`,
 				order.changed ? "safe" : null,
@@ -398,7 +462,7 @@ export class BestItem extends SingletonAction {
 
 			// ── Starting items: auto-transition to build once player buys (one-shot) ──
 			if (state.browseIndex === 0 && !state.autoTransitioned) {
-				const hasAnyItem = me.items.some((i) => itemLookups.costOf(i.itemID) > 0); // the free trinket is there from the start
+				const hasAnyItem = myItems.some((i) => itemLookups.costOf(i.itemID) > 0); // the free trinket is there from the start
 				if (hasAnyItem) {
 					state.browseIndex = -1;
 					state.autoTransitioned = true;
@@ -661,6 +725,15 @@ function planSituational(
 
 	const placed = placeItem(base, pick.item, (id) => isItemOwned(id, playerItemIds), (id) => dataDragon.isBootsItem(id));
 	return placed ? { ...pick, build: placed } : null;
+}
+
+/** The champion's items of this style, most played first. */
+function spareItems(current: ItemBuild, style: "ap" | "ad" | null): number[] {
+	if (!current.paths) return [];
+	return [...itemPopularity(current.paths)]
+		.sort((a, b) => b[1] - a[1])
+		.map(([id]) => id)
+		.filter((id) => !dataDragon.isBootsItem(id) && !wrongStyle(itemLookups.tagsOf(id), style));
 }
 
 /** Swap the boots slot to counter the enemy's dominant damage type. */

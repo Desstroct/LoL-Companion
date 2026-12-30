@@ -18,7 +18,7 @@ const logger = streamDeck.logger.createScope("Prefs");
 export interface Prefs {
 	/** Auto Accept toggle. Defaults to true when never set. */
 	autoAcceptEnabled?: boolean;
-	/** Smart Pick role override ("auto" or a lane). */
+	/** Role used by Smart Pick and Best Item when the client gives none ("auto" = none). */
 	smartPickRole?: string;
 	/** Consecutive losses before Session Stats shows the tilt warning. */
 	tiltStreak?: number;

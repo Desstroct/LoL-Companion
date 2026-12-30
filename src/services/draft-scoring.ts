@@ -120,21 +120,57 @@ export function laneShares(byLane: Record<string, LanePick[]>): LaneShares {
 	return out;
 }
 
-/** Under this share of their games in the lane, a champion's win rate there is that of a few specialists. */
-const MIN_PLAYED_SHARE = 0.2;
+const LANES = ["top", "jungle", "middle", "bottom", "support"];
+/** A champion can turn up in a lane where the statistics have none of their games. */
+const RARE_SHARE = 0.005;
 
 /**
- * Keep the picks really played in the lane, plus your own comfort picks. Without this, Syndra,
- * Annie and Aurelion Sol topped the top lane list.
+ * Probability that each of these champions (keys, `lane` when the client gives it) plays `lane`, looking at
+ * them together: with a jungler and Yasuo visible, Yasuo is more surely the mid than he is alone.
+ * Every way to spread them over the lanes counts, weighted by how often each champion is played there.
  */
-export function playedInLane<T extends { comfort?: boolean }>(
-	picks: T[],
+export function laneOdds(players: { key: string; lane?: string }[], lane: string, shares: LaneShares): number[] {
+	const odds = players.map(() => 0);
+	let total = 0;
+	const place = (i: number, weight: number, taken: string[]): void => {
+		if (i === players.length) {
+			total += weight;
+			const at = taken.indexOf(lane);
+			if (at >= 0) odds[at] += weight;
+			return;
+		}
+		const { key, lane: known } = players[i];
+		for (const l of LANES) {
+			if (taken.includes(l) || (known && known !== l)) continue;
+			place(i + 1, weight * (known ? 1 : Math.max(RARE_SHARE, shares.get(key)?.[l] ?? 0)), [...taken, l]);
+		}
+	};
+	place(0, 1, []);
+	return total > 0 ? odds.map((o) => o / total) : odds;
+}
+
+/** A secondary lane counts from this share of the champion's games... */
+const MIN_SECOND_SHARE = 0.25;
+/** ...and this pick rate (%) there: below, its win rate is that of a few specialists. */
+const MIN_SECOND_PICK_RATE = 1.5;
+
+/**
+ * Is this champion a normal pick of the lane? Their most played lane, or a second one really played.
+ * No exception for your own champions: the mastery bonus put Malzahar (87% mid, 3% bottom) on top of
+ * the list of ADC players. Costs 0.14 point on the next patch (0.8 in the bottom lane, where Hwei or
+ * Veigar do win more, but in few hands): a choice for picks anyone recognises.
+ * Without lane data, the main lane given with the statistics decides.
+ */
+export function isLanePick(
+	champ: { key: string; pr: number; defaultLane?: string },
 	lane: string,
 	shares: LaneShares,
-	keyOf: (pick: T) => string | undefined,
-): T[] {
-	if (shares.size === 0) return picks;
-	return picks.filter((p) => p.comfort || (shares.get(keyOf(p) ?? "")?.[lane] ?? 0) >= MIN_PLAYED_SHARE);
+): boolean {
+	const played = shares.get(champ.key);
+	if (!played) return champ.defaultLane === lane;
+	const here = played[lane] ?? 0;
+	if (here > 0 && Object.values(played).every((s) => s <= here)) return true;
+	return here >= MIN_SECOND_SHARE && champ.pr >= MIN_SECOND_PICK_RATE;
 }
 
 /** Share of games under which a solo lane does not represent the champion. */

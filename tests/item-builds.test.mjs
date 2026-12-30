@@ -57,7 +57,7 @@ test("getBuild fetches once, caches, and refetches an entry cached without path 
   await ib.getBuild("ahri", "middle");
   assert.equal((globalThis.__fetchCalls ?? []).length, calls, "second call from the cache");
 
-  ib.cache.m.set("ahri:middle:emerald_plus:16.20", { data: { startingItems: [1056], fullBuild: [1, 2, 3, 4, 5, 6] }, timestamp: Date.now() });
+  ib.cache.m.set([...ib.cache.m.keys()].find((k) => k.startsWith("ahri:middle:")), { data: { startingItems: [1056], fullBuild: [1, 2, 3, 4, 5, 6] }, timestamp: Date.now() });
   const again = await ib.getBuild("ahri", "middle");
   assert.ok(again.paths, "an old entry without paths is replaced");
   assert.ok((globalThis.__fetchCalls ?? []).length > calls);
@@ -103,4 +103,17 @@ test("a style the champion does not play is refused, whatever suggested it", asy
   const ib = new ItemBuilds();
   assert.equal((await ib.getBuild("ahri", "middle", "ad", true)).style, null, "AD Ahri from her runes");
   assert.equal((await ib.getBuild("ahri", "middle", "ap", true)).style, "ap");
+});
+
+test("the quest item of a support is not in the build, whatever its share", async () => {
+  // Bloodsong bought first in every game, as the statistics show it for supports
+  const withQuest = Object.fromEntries(Object.entries(sets["ahri-middle"]).map(([k, rows]) => {
+    const [, kind, n] = /^(\D+)(\d)$/.exec(k);
+    return [`${kind}${Number(n) + 1}`, rows.map(([ids, g, w]) => [`3877_${ids}`, g, w])];
+  }));
+  globalThis.__fetch = async () => ({ itemSets: { ...withQuest, itemSet1: [["3877", 90000, 45000]] } });
+  const build = await new ItemBuilds().getBuild("senna", "support");
+  assert.ok(build.fullBuild.length >= 5);
+  assert.ok(!build.fullBuild.includes(3877));
+  assert.ok(!Object.values(build.paths.steps).flat().some(([ids]) => ids.includes("3877")));
 });

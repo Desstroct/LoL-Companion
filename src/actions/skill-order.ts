@@ -20,6 +20,8 @@ import { ChampionStats, championStats } from "../services/champion-stats";
 import { buildExtras } from "../services/build-extras";
 import { getSkillOrder } from "../services/skill-data";
 import { staleTag } from "../services/static-data";
+import { decideLane, toLane, LaneLog } from "../services/my-lane";
+
 const logger = streamDeck.logger.createScope("SkillOrder");
 
 // ─── Types (previously from lolalytics-build.ts, inlined since SSR source is blocked) ───
@@ -74,6 +76,7 @@ interface SkillOrderState {
 }
 
 type SkillOrderSettings = {
+	/** Used when the client gives no role; "auto" = none */
 	role?: string;
 };
 
@@ -91,6 +94,8 @@ type SkillOrderSettings = {
 export class SkillOrder extends SingletonAction<SkillOrderSettings> {
 	private pollInterval: ReturnType<typeof setInterval> | null = null;
 	private actionStates = new Map<string, SkillOrderState>();
+	private pollCount = 0;
+	private laneLog = new LaneLog((line) => logger.info(line));
 
 	override onWillAppear(ev: WillAppearEvent<SkillOrderSettings>): void | Promise<void> {
 		this.startPolling();
@@ -189,6 +194,7 @@ export class SkillOrder extends SingletonAction<SkillOrderSettings> {
 		if (phase !== "ChampSelect") {
 			if (!keepData) {
 				// Back in lobby/menus — clear state
+				this.laneLog.clear();
 				for (const a of this.actions) {
 					const state = this.getState(a.id);
 					if (state.lastChampKey) {
@@ -239,16 +245,34 @@ export class SkillOrder extends SingletonAction<SkillOrderSettings> {
 		const champ = dataDragon.getChampionByKey(champKey);
 		if (!champ) return;
 
+		const aram = gameMode.isARAM();
+		// Without a role from the client, the champion can tell its lane
+		const poll = ++this.pollCount;
+		const shares = aram || toLane(me.assignedPosition) ? undefined : (await championStats.getLaneShares()).get(champKey);
+		if (poll !== this.pollCount) return; // a newer poll, with a newer draft, goes on from here
+
 		for (const a of this.actions) {
 			const s = (await a.getSettings()) as SkillOrderSettings;
 			const state = this.getState(a.id);
 
 			const alias = ChampionStats.toLolalytics(champ.id);
-			const lane = gameMode.isARAM()
-				? await championStats.getAramLane(alias)
-				: ChampionStats.toLolalyticsLane(
-						(s.role && s.role !== "auto" ? s.role : null) ?? me.assignedPosition ?? "top",
-				  );
+			const mine = aram ? null : decideLane({ assigned: me.assignedPosition, setting: s.role, shares });
+			if (!aram) this.laneLog.note(a.id, mine);
+			const lane = aram ? await championStats.getAramLane(alias) : mine?.lane ?? null;
+			if (!lane) {
+				state.lastChampKey = champKey;
+				state.lastLane = "";
+				state.priority = [];
+				state.fullOrder = [];
+				const message = aram ? "No data" : "Set role";
+				if (a.isDial()) {
+					await a.setFeedback({ title: champ.name, skill_order: message, skill_info: aram ? "" : "No role given", wr_bar: { value: 0 } });
+				} else {
+					await a.setImage("");
+					await a.setTitle(`${champ.name}\n${message}`);
+				}
+				continue;
+			}
 			if (champKey === state.lastChampKey && lane === state.lastLane && state.priority.length > 0) continue;
 
 			// New champion or first time
@@ -268,6 +292,7 @@ export class SkillOrder extends SingletonAction<SkillOrderSettings> {
 					wr_bar: { value: 0 },
 				});
 			} else {
+				await a.setImage("");
 				await a.setTitle(`${champ.name}\nLoading...`);
 			}
 

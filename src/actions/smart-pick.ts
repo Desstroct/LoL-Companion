@@ -1,6 +1,5 @@
 import {
 	action,
-	DidReceiveSettingsEvent,
 	DialRotateEvent,
 	DialDownEvent,
 	DialUpEvent,
@@ -21,11 +20,11 @@ import { dataDragon } from "../services/data-dragon";
 import { championStats, ChampionStats } from "../services/champion-stats";
 import { getChampionIcon, prefetchChampionIcons } from "../services/lol-icons";
 import { teamEffects, guessLanes } from "../services/team-effects";
-import { playedInLane } from "../services/draft-scoring";
 import { findEnemyLaner, getUnavailableAliases } from "../services/champ-select-utils";
 import { playerProfile } from "../services/player-profile";
-import { getPref, setPref } from "../services/prefs";
+import { getPref } from "../services/prefs";
 import { HoldDetector } from "../services/hold";
+import { decideLane, toLane, LaneLog, LANE_LABEL, type Lane } from "../services/my-lane";
 
 const logger = streamDeck.logger.createScope("SmartPick");
 
@@ -64,18 +63,34 @@ function applyMode(picks: PickEntry[], mode: PickMode): PickEntry[] {
 	return picks;
 }
 
+/** An empty answer is asked again after this: the first minutes of an install, or a short outage. */
+const RETRY_EMPTY_MS = 15_000;
+
 interface SmartPickState {
 	viewIndex: number;
+	/** What is drawn; empty = draw again */
 	lastHash: string;
+	/** The last ban advice was empty */
+	noBans: boolean;
+	/** What is being loaded: an answer for anything else came too late and is dropped */
+	wanted: string;
+	/** Kind of advice and lane on screen. When it changes, nothing of the previous one may stay */
+	view: string;
+	/** Number of the last poll that decided what to show */
+	poll: number;
+	/** When an empty answer may be asked again */
+	retryAt: number;
 	/** Picks as scored, before the mode re-ranks them */
 	basePicks: PickEntry[];
 	lastPicks: PickEntry[];
 	lastInfo: string;
+	/** Lane the picks are for */
+	lane: Lane | null;
 	mode: PickMode;
 }
 
 type SmartPickSettings = {
-	/** "auto" = detect from champ select assigned position */
+	/** No longer read: the role is one global setting, the one the inspector shows (see settingRole) */
 	role?: string;
 };
 
@@ -96,25 +111,17 @@ type SmartPickSettings = {
 export class SmartPick extends SingletonAction<SmartPickSettings> {
 	private pollInterval: ReturnType<typeof setInterval> | null = null;
 	private actionStates = new Map<string, SmartPickState>();
-	private cachedRole?: string;
+	private pollCount = 0;
+	private laneLog = new LaneLog((line) => logger.info(line));
 	/** Tap vs hold on keys and the dial push */
 	private hold = new HoldDetector((id) => this.longPress(id));
 
 	override async onWillAppear(ev: WillAppearEvent<SmartPickSettings>): Promise<void> {
-		if (!this.cachedRole) {
-			const { role } = ev.payload.settings;
-			if (role) {
-				this.cachedRole = role;
-			} else {
-				this.cachedRole = await getPref("smartPickRole");
-			}
-		}
-
+		this.getState(ev.action.id);
 		this.startPolling();
-		const roleLabel = (this.cachedRole && this.cachedRole !== "auto") ? this.cachedRole.toUpperCase() : "AUTO";
+		const roleLabel = await this.idleLabel();
 		if (ev.action.isDial()) {
 			await ev.action.setFeedbackLayout("layouts/smart-pick.json");
-			this.getState(ev.action.id);
 			return ev.action.setFeedback({
 				title: `Smart Pick · ${roleLabel}`,
 				champ1_icon: "", champ1_name: "", champ1_wr: "",
@@ -125,10 +132,18 @@ export class SmartPick extends SingletonAction<SmartPickSettings> {
 		return ev.action.setTitle(`Smart\n${roleLabel}`);
 	}
 
-	override async onDidReceiveSettings(ev: DidReceiveSettingsEvent<SmartPickSettings>): Promise<void> {
-		const { role } = ev.payload.settings;
-		if (role !== undefined) this.cachedRole = role;
-		await setPref("smartPickRole", this.cachedRole);
+	/**
+	 * Role of the settings, null for "auto". The inspector reads and writes this same global setting: with a
+	 * role per key as well, a new key showed "Auto" while a role saved earlier was used.
+	 */
+	private async settingRole(): Promise<Lane | null> {
+		return toLane(await getPref("smartPickRole"));
+	}
+
+	/** Between drafts: the role comes from the client, "AUTO/MID" names the one used when it gives none. */
+	private async idleLabel(): Promise<string> {
+		const lane = await this.settingRole();
+		return lane ? `AUTO/${LANE_LABEL[lane]}` : "AUTO";
 	}
 
 	override onWillDisappear(ev: WillDisappearEvent<SmartPickSettings>): void | Promise<void> {
@@ -144,7 +159,14 @@ export class SmartPick extends SingletonAction<SmartPickSettings> {
 
 	override async onKeyUp(ev: KeyUpEvent<SmartPickSettings>): Promise<void> {
 		if (!this.hold.up(ev.action.id)) return;
-		this.getState(ev.action.id).lastHash = "";
+		await this.refresh(ev.action.id);
+	}
+
+	/** Load and draw again what is on screen. */
+	private async refresh(actionId: string): Promise<void> {
+		const state = this.getState(actionId);
+		state.lastHash = "";
+		state.wanted = "";
 		await this.updateSmartPick();
 	}
 
@@ -163,8 +185,7 @@ export class SmartPick extends SingletonAction<SmartPickSettings> {
 
 	override async onDialUp(ev: DialUpEvent<SmartPickSettings>): Promise<void> {
 		if (!this.hold.up(ev.action.id)) return;
-		this.getState(ev.action.id).lastHash = "";
-		await this.updateSmartPick();
+		await this.refresh(ev.action.id);
 	}
 
 	/** Hold: switch to the next ranking mode and redraw from the picks already scored. */
@@ -199,27 +220,70 @@ export class SmartPick extends SingletonAction<SmartPickSettings> {
 		a: DialAction<SmartPickSettings> | KeyAction<SmartPickSettings>,
 		state: SmartPickState,
 	): Promise<void> {
-		if (state.lastPicks.length === 0) return;
+		const picks = state.lastPicks;
+		if (picks.length === 0) return;
 		if (a.isDial()) {
 			await this.renderDialPick(a, state);
 			return;
 		}
-		const best = state.lastPicks[0];
+		const best = picks[0];
+		const lane = state.lane ? `${LANE_LABEL[state.lane]} ` : "";
 		const icon = await getChampionIcon(best.alias);
-		if (icon) await a.setImage(icon);
+		if (state.lastPicks !== picks) return; // another lane or draft while the icon was loading
+		await a.setImage(icon ?? "");
 		const star = best.comfort ? "★" : "";
-		await a.setTitle(`${getTier(best.score)} ${star}${best.name}\n${best.score.toFixed(1)}%`);
+		await a.setTitle(`${getTier(best.score)} ${star}${best.name}\n${lane}${best.score.toFixed(1)}%`);
+	}
+
+	/** Replace everything on screen by a message: no champion of an earlier view may stay beside it. */
+	private async showMessage(
+		a: DialAction<SmartPickSettings> | KeyAction<SmartPickSettings>,
+		title: string,
+		text: string,
+		keyTitle: string,
+	): Promise<void> {
+		if (a.isDial()) {
+			await a.setFeedback({
+				title,
+				champ1_icon: "", champ1_name: "", champ1_wr: "",
+				champ2_icon: "", champ2_name: text, champ2_wr: "",
+				champ3_icon: "", champ3_name: "", champ3_wr: "",
+			});
+		} else {
+			await a.setImage("");
+			await a.setTitle(keyTitle);
+		}
+	}
+
+	/** Forget what was shown and drop the answers still on their way. */
+	private clearState(state: SmartPickState, poll: number): void {
+		state.lastHash = "";
+		state.wanted = "";
+		state.view = "";
+		state.poll = poll;
+		state.viewIndex = 0;
+		state.basePicks = [];
+		state.lastPicks = [];
+	}
+
+	/** The same message everywhere, when there is no draft advice to give. */
+	private async showIdle(text: string, keyTitle: string, poll: number): Promise<void> {
+		for (const a of this.actions) {
+			const state = this.getState(a.id);
+			if (poll < state.poll) continue;
+			this.clearState(state, poll);
+			await this.showMessage(a, "Smart Pick", text, keyTitle);
+		}
 	}
 
 	override async onTouchTap(ev: TouchTapEvent<SmartPickSettings>): Promise<void> {
-		this.getState(ev.action.id).lastHash = "";
-		await this.updateSmartPick();
+		await this.refresh(ev.action.id);
 	}
 
 	private getState(actionId: string): SmartPickState {
 		let s = this.actionStates.get(actionId);
 		if (!s) {
-			s = { viewIndex: 0, lastHash: "", basePicks: [], lastPicks: [], lastInfo: "", mode: "mix" };
+			s = { viewIndex: 0, lastHash: "", wanted: "", view: "", poll: 0, retryAt: 0, noBans: false, lane: null, basePicks: [], lastPicks: [], lastInfo: "", mode: "mix" };
 			this.actionStates.set(actionId, s);
 		}
 		return s;
@@ -230,10 +294,11 @@ export class SmartPick extends SingletonAction<SmartPickSettings> {
 		state: SmartPickState,
 	): Promise<void> {
 		if (!a.isDial()) return;
-		if (state.lastPicks.length === 0) return;
+		const picks = state.lastPicks;
+		if (picks.length === 0) return;
 
 		const startIdx = state.viewIndex;
-		const total = state.lastPicks.length;
+		const total = picks.length;
 
 		// Page indicator: "1-3 / 10"
 		const endIdx = Math.min(startIdx + 3, total);
@@ -246,7 +311,7 @@ export class SmartPick extends SingletonAction<SmartPickSettings> {
 			[0, 1, 2].map(async (col) => {
 				const idx = startIdx + col;
 				if (idx >= total) return { icon: "", name: "", wr: "" as string | { value: string; color: string } };
-				const pick = state.lastPicks[idx];
+				const pick = picks[idx];
 				const wrColor = pick.score >= 54 ? "#2ECC71" : pick.score >= 50 ? "#F1C40F" : "#E74C3C";
 				const icon = await getChampionIcon(pick.alias);
 				const star = pick.comfort ? "★" : "";
@@ -260,6 +325,8 @@ export class SmartPick extends SingletonAction<SmartPickSettings> {
 			}),
 		);
 
+		// Another lane, draft or page while the icons were loading
+		if (state.lastPicks !== picks || state.viewIndex !== startIdx) return;
 		await a.setFeedback({
 			title: titleStr,
 			champ1_icon: slots[0].icon, champ1_name: slots[0].name, champ1_wr: slots[0].wr,
@@ -282,51 +349,23 @@ export class SmartPick extends SingletonAction<SmartPickSettings> {
 	}
 
 	private async updateSmartPick(): Promise<void> {
-		const emptySlots = { champ1_icon: "", champ1_name: "", champ1_wr: "", champ2_icon: "", champ2_name: "", champ2_wr: "", champ3_icon: "", champ3_name: "", champ3_wr: "" };
+		// Polls overlap when an answer is slow: a newer one always has the last word
+		const poll = ++this.pollCount;
 
-		if (!lcuConnector.isConnected()) {
-			for (const a of this.actions) {
-				if (a.isDial()) {
-					await a.setFeedback({ ...emptySlots, title: "Smart Pick", champ2_name: "Offline" });
-				} else {
-					await a.setImage(""); await a.setTitle("Smart\nOffline");
-				}
-			}
-			return;
-		}
-
-		if (gameMode.isARAM()) {
-			for (const a of this.actions) {
-				if (a.isDial()) {
-					await a.setFeedback({ ...emptySlots, title: "Smart Pick", champ2_name: "N/A in ARAM" });
-				} else {
-					await a.setImage(""); await a.setTitle("Pick\nN/A ARAM");
-				}
-			}
-			return;
-		}
+		if (!lcuConnector.isConnected()) return this.showIdle("Offline", "Smart\nOffline", poll);
+		if (gameMode.isARAM()) return this.showIdle("N/A in ARAM", "Pick\nN/A ARAM", poll);
+		if (gameMode.isArena()) return this.showIdle("N/A in Arena", "Pick\nN/A Arena", poll);
 
 		const phase = await lcuApi.getGameflowPhase();
 		if (phase !== "ChampSelect") {
-			for (const s of this.actionStates.values()) {
-				s.lastHash = "";
-				s.basePicks = [];
-				s.lastPicks = [];
-				s.mode = "mix"; // a new draft starts on the default ranking
-			}
-			const roleLabel = (this.cachedRole && this.cachedRole !== "auto") ? this.cachedRole.toUpperCase() : "AUTO";
+			this.laneLog.clear();
 			for (const a of this.actions) {
-				if (a.isDial()) {
-					await a.setFeedback({
-						title: `Smart Pick · ${roleLabel}`,
-						champ1_icon: "", champ1_name: "", champ1_wr: "",
-						champ2_icon: "", champ2_name: "Waiting...", champ2_wr: "",
-						champ3_icon: "", champ3_name: "", champ3_wr: "",
-					});
-				} else {
-					await a.setImage("");
-					await a.setTitle(`Smart\n${roleLabel}`);
-				}
+				const state = this.getState(a.id);
+				if (poll < state.poll) continue;
+				this.clearState(state, poll);
+				state.mode = "mix"; // a new draft starts on the default ranking
+				const roleLabel = await this.idleLabel();
+				await this.showMessage(a, `Smart Pick · ${roleLabel}`, "Waiting...", `Smart\n${roleLabel}`);
 			}
 			return;
 		}
@@ -343,23 +382,62 @@ export class SmartPick extends SingletonAction<SmartPickSettings> {
 		);
 		if (isLocked) return;
 
+		// First start on this computer: champions are still being downloaded
+		if (!dataDragon.isReady()) return this.showIdle("Loading...", "Smart\nLoading...", poll);
+
 		// Ban phase: suggest bans (worst matchups for our hovered pick) instead of picks
 		const inBanPhase = session.actions.flat().some(
 			(act) => act.type === "ban" && act.isInProgress && !act.completed,
 		);
 
+		// Without a role from the client, a hovered champion can tell the lane
+		const hovered = me && (inBanPhase ? me.championPickIntent || me.championId : me.championId || me.championPickIntent);
+		const needsLane = !toLane(me?.assignedPosition);
+		const shares = needsLane && hovered ? (await championStats.getLaneShares()).get(String(hovered)) : undefined;
+
 		for (const a of this.actions) {
-			const role = (this.cachedRole && this.cachedRole !== "auto" ? this.cachedRole : null)
-				?? me?.assignedPosition
-				?? "top";
-			const lane = ChampionStats.toLolalyticsLane(role);
 			const state = this.getState(a.id);
-			if (inBanPhase) {
-				await this.updateBanAdvice(a, session, lane, state);
+			const mine = decideLane({ assigned: me?.assignedPosition, setting: await this.settingRole(), shares });
+			if (poll < state.poll) continue;
+			state.poll = poll;
+			this.laneLog.note(a.id, mine);
+			state.lane = mine?.lane ?? null;
+
+			if (inBanPhase && !hovered) {
+				this.clearState(state, poll);
+				await this.showMessage(a, "BAN Advisor", "Hover your pick", "Ban\nHover pick");
+			} else if (!mine) {
+				this.clearState(state, poll);
+				await this.showMessage(a, "No role given: set it in settings", "Set role", inBanPhase ? "Ban\nSet role" : "Smart\nSet role");
+			} else if (inBanPhase) {
+				await this.updateBanAdvice(a, session, mine.lane, state, poll);
 			} else {
-				await this.updatePicks(a, session, role, lane, state);
+				await this.updatePicks(a, session, mine.lane, state, poll);
 			}
 		}
+	}
+
+	/** Start a view. If the one on screen was for another lane or purpose, wipe it before anything loads. */
+	private async openView(
+		a: DialAction<SmartPickSettings> | KeyAction<SmartPickSettings>,
+		state: SmartPickState,
+		view: string,
+		poll: number,
+		title: string,
+		keyTitle: string,
+	): Promise<void> {
+		if (state.view === view) return;
+		this.clearState(state, poll);
+		state.view = view;
+		await this.showMessage(a, title, "Searching…", keyTitle);
+	}
+
+	/** True when this content must be loaded: neither on screen nor on its way. */
+	private mustLoad(state: SmartPickState, hash: string, empty: boolean): boolean {
+		if (hash === state.lastHash && !(empty && Date.now() >= state.retryAt)) return false;
+		if (hash === state.wanted) return false;
+		state.wanted = hash;
+		return true;
 	}
 
 	/**
@@ -371,33 +449,26 @@ export class SmartPick extends SingletonAction<SmartPickSettings> {
 	private async updateBanAdvice(
 		a: DialAction<SmartPickSettings> | KeyAction<SmartPickSettings>,
 		session: NonNullable<Awaited<ReturnType<typeof lcuApi.getChampSelectSession>>>,
-		lane: string,
+		lane: Lane,
 		state: SmartPickState,
+		poll: number,
 	): Promise<void> {
 		const me = session.myTeam.find((p) => p.cellId === session.localPlayerCellId);
 		const intentId = me && (me.championPickIntent || me.championId);
 
-		if (!intentId || intentId <= 0) {
-			if (a.isDial()) {
-				await a.setFeedback({
-					title: "BAN Advisor",
-					champ1_icon: "", champ1_name: "", champ1_wr: "",
-					champ2_icon: "", champ2_name: "Hover your pick", champ2_wr: "",
-					champ3_icon: "", champ3_name: "", champ3_wr: "",
-				});
-			} else {
-				await a.setTitle("Ban\nHover pick");
-			}
-			return;
-		}
+		if (!intentId || intentId <= 0) return;
 
 		const champ = dataDragon.getChampionByKey(String(intentId));
 		if (!champ) return;
 		const alias = ChampionStats.toLolalytics(champ.id);
 		const unavailable = getUnavailableAliases(session);
 
+		const label = LANE_LABEL[lane];
+		const title = `BAN ${label} · vs ${champ.name}`;
+		await this.openView(a, state, `ban:${intentId}:${lane}`, poll, title, `BAN ${label}\nSearching...`);
+
 		const hash = `ban:${intentId}:${lane}:${[...unavailable].sort().join(",")}`;
-		if (hash === state.lastHash) return;
+		if (!this.mustLoad(state, hash, state.noBans)) return;
 
 		try {
 			// Ranked by what the ban gives back per game: how often the threat is your opponent x how much
@@ -405,6 +476,7 @@ export class SmartPick extends SingletonAction<SmartPickSettings> {
 			const threats = (await championStats.getBanThreats(alias, lane))
 				.filter((t) => !unavailable.has(t.alias))
 				.slice(0, 3);
+			if (state.wanted !== hash) return; // the draft moved on meanwhile
 
 			// Personal matchup memory: "!" when you have lost most of your games against it (3+ games)
 			const enemyRecords = playerProfile.getEnemyRecordMap();
@@ -415,18 +487,12 @@ export class SmartPick extends SingletonAction<SmartPickSettings> {
 			};
 
 			state.lastHash = hash;
+			state.noBans = threats.length === 0;
 
 			if (threats.length === 0) {
-				if (a.isDial()) {
-					await a.setFeedback({
-						title: `BAN · vs ${champ.name}`,
-						champ1_icon: "", champ1_name: "", champ1_wr: "",
-						champ2_icon: "", champ2_name: "No data", champ2_wr: "",
-						champ3_icon: "", champ3_name: "", champ3_wr: "",
-					});
-				} else {
-					await a.setTitle("Ban\nNo data");
-				}
+				state.wanted = "";
+				state.retryAt = Date.now() + RETRY_EMPTY_MS;
+				await this.showMessage(a, title, "No data", `BAN ${label}\nNo data`);
 				return;
 			}
 
@@ -450,8 +516,9 @@ export class SmartPick extends SingletonAction<SmartPickSettings> {
 						};
 					}),
 				);
+				if (state.wanted !== hash) return;
 				await a.setFeedback({
-					title: `BAN · vs ${champ.name}`,
+					title,
 					champ1_icon: slots[0].icon, champ1_name: slots[0].name, champ1_wr: slots[0].wr,
 					champ2_icon: slots[1].icon, champ2_name: slots[1].name, champ2_wr: slots[1].wr,
 					champ3_icon: slots[2].icon, champ3_name: slots[2].name, champ3_wr: slots[2].wr,
@@ -459,34 +526,38 @@ export class SmartPick extends SingletonAction<SmartPickSettings> {
 			} else {
 				const top = threats[0];
 				const icon = await getChampionIcon(top.alias);
-				if (icon) await a.setImage(icon);
-				await a.setTitle(`BAN ${top.name}\n${top.winRateVs.toFixed(0)}%·${top.share.toFixed(1)}%${struggles(top.name)}`);
+				if (state.wanted !== hash) return;
+				await a.setImage(icon ?? "");
+				await a.setTitle(`BAN ${label}\n${top.name}\n${top.winRateVs.toFixed(0)}%·${top.share.toFixed(1)}%${struggles(top.name)}`);
 			}
 		} catch (e) {
 			logger.error(`Ban advice error: ${e}`);
+			if (state.wanted === hash) state.wanted = "";
 		}
 	}
 
 	private async updatePicks(
 		a: DialAction<SmartPickSettings> | KeyAction<SmartPickSettings>,
 		session: NonNullable<Awaited<ReturnType<typeof lcuApi.getChampSelectSession>>>,
-		role: string,
-		lane: string,
+		lane: Lane,
 		state: SmartPickState,
+		poll: number,
 	): Promise<void> {
-		const roleLabel = role.toUpperCase();
+		const label = LANE_LABEL[lane];
+		await this.openView(a, state, `picks:${lane}`, poll, `Smart · ${label}`, `Smart ${label}\nSearching...`);
 
 		// Score against the lane opponent when one is identified, else rank the lane's best champions.
 		// Averaging over every locked enemy instead rested on matchups with 1-30 games (Lulu top...).
 		const shares = await championStats.getLaneShares();
-		const enemyResult = findEnemyLaner(session, role, shares);
+		if (state.poll !== poll) return; // a newer poll goes on from here
+		const enemyResult = findEnemyLaner(session, lane, shares);
 		// Everybody else already picked, for the team part of the score
 		const others = (players: typeof session.myTeam, skip?: number) => guessLanes(
 			players
 				.filter((p) => p.championId > 0 && p.cellId !== skip)
 				.map((p) => ({
 					key: String(p.championId),
-					lane: p.assignedPosition ? ChampionStats.toLolalyticsLane(p.assignedPosition) : undefined,
+					lane: toLane(p.assignedPosition) ?? undefined,
 				})),
 			lane,
 			shares,
@@ -494,16 +565,19 @@ export class SmartPick extends SingletonAction<SmartPickSettings> {
 		const allies = others(session.myTeam, session.localPlayerCellId);
 		const enemies = others(session.theirTeam, enemyResult?.player.cellId);
 		const enemyAliases = enemyResult ? [enemyResult.alias] : [];
-		const titleFor = (isBlind: boolean): string => `${isBlind ? "Blind" : "Smart"} · ${roleLabel}`;
+		const titleFor = (isBlind: boolean): string => `${isBlind ? "Blind" : "Smart"} · ${label}`;
 		let blind = !enemyResult;
 		let titleStr = titleFor(blind);
 
 		// Personal data (mastery + recent WR) — triggers background refresh when stale
 		const personalBonuses = playerProfile.getBonusMap();
 
-		const hash = `${blind ? `blind:${lane}` : "smart"}:${enemyAliases.join(",")}:${[...enemies, ...allies].map((p) => `${p.key}${p.lane}`).join(",")}:p${playerProfile.getVersion()}`;
-		if (hash === state.lastHash) {
-			if (a.isDial()) await this.renderDialPick(a, state);
+		const unavailable = getUnavailableAliases(session);
+
+		// Whether the lanes of the champions are known matters too: they filter the list
+		const hash = `${blind ? "blind" : "smart"}:${lane}:${shares.size > 0}:${[...unavailable].sort().join(",")}:${enemyAliases.join(",")}:${[...enemies, ...allies].map((p) => `${p.key}${p.lane}`).join(",")}:p${playerProfile.getVersion()}`;
+		if (!this.mustLoad(state, hash, state.basePicks.length === 0)) {
+			if (hash === state.lastHash && a.isDial()) await this.renderDialPick(a, state);
 			return;
 		}
 
@@ -515,20 +589,14 @@ export class SmartPick extends SingletonAction<SmartPickSettings> {
 				champ3_icon: "", champ3_name: "", champ3_wr: "",
 			});
 		} else {
-			await a.setTitle(`Smart\nSearching...`);
+			await a.setTitle(`Smart ${label}\nSearching...`);
 		}
 
 		try {
 			// Combined score: counter WR vs enemy(ies) (or the lane's tier list win rate when blind)
 			// + personal bonus; the team part is added below
 			const personal = personalBonuses.size > 0 ? personalBonuses : undefined;
-			const unavailable = getUnavailableAliases(session);
-			const usable = (list: Awaited<ReturnType<typeof championStats.getBlindPicks>>) => playedInLane(
-				list.filter((p) => !unavailable.has(p.alias)),
-				lane,
-				shares,
-				(p) => dataDragon.getChampionByName(p.name)?.key,
-			);
+			const usable = (list: Awaited<ReturnType<typeof championStats.getBlindPicks>>) => list.filter((p) => !unavailable.has(p.alias));
 			let picks = blind ? [] : usable(await championStats.getBestOverallPick(enemyAliases, lane, personal));
 			// Too few known matchups to fill the display: the lane tier list says more
 			if (picks.length < 3) {
@@ -536,6 +604,7 @@ export class SmartPick extends SingletonAction<SmartPickSettings> {
 				titleStr = titleFor(true);
 				picks = usable(await championStats.getBlindPicks(lane, personal));
 			}
+			if (state.wanted !== hash) return; // the lane or the draft changed meanwhile
 
 			state.lastInfo = titleStr;
 			state.lastHash = hash;
@@ -546,7 +615,7 @@ export class SmartPick extends SingletonAction<SmartPickSettings> {
 				state.viewIndex = 0;
 				await this.renderCurrent(a, state);
 				picks = await teamEffects.refine(picks, lane, enemies, allies);
-				if (state.lastHash !== hash) return; // the draft moved on meanwhile
+				if (state.wanted !== hash) return;
 			}
 			state.basePicks = picks;
 			state.lastPicks = applyMode(picks, state.mode);
@@ -554,38 +623,18 @@ export class SmartPick extends SingletonAction<SmartPickSettings> {
 			prefetchChampionIcons(picks.slice(0, 9).map((p) => p.alias));
 
 			if (picks.length === 0) {
-				if (a.isDial()) {
-					await a.setFeedback({
-						title: titleStr,
-						champ1_icon: "", champ1_name: "", champ1_wr: "",
-						champ2_icon: "", champ2_name: "No data", champ2_wr: "",
-						champ3_icon: "", champ3_name: "", champ3_wr: "",
-					});
-				} else {
-					await a.setTitle(`Smart\nNo data`);
-				}
-			} else if (a.isDial()) {
-				state.viewIndex = 0;
-				await this.renderDialPick(a, state);
-			} else {
-				const best = state.lastPicks[0];
-				const bestIcon = await getChampionIcon(best.alias);
-				if (bestIcon) await a.setImage(bestIcon);
-				const star = best.comfort ? "★" : "";
-				await a.setTitle(`${getTier(best.score)} ${star}${best.name}\n${best.score.toFixed(1)}%`);
+				state.wanted = "";
+				state.retryAt = Date.now() + RETRY_EMPTY_MS;
+				await this.showMessage(a, titleStr, "No data", `Smart ${label}\nNo data`);
+				return;
 			}
+			state.viewIndex = 0;
+			await this.renderCurrent(a, state);
 		} catch (e) {
 			logger.error(`Smart Pick error: ${e}`);
-			if (a.isDial()) {
-				await a.setFeedback({
-					title: titleStr,
-					champ1_icon: "", champ1_name: "", champ1_wr: "",
-					champ2_icon: "", champ2_name: "Error", champ2_wr: "",
-					champ3_icon: "", champ3_name: "", champ3_wr: "",
-				});
-			} else {
-				await a.setTitle(`Smart\nError`);
-			}
+			if (state.wanted !== hash) return;
+			state.wanted = "";
+			await this.showMessage(a, titleStr, "Error", `Smart ${label}\nError`);
 		}
 	}
 }

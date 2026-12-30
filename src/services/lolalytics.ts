@@ -74,3 +74,8 @@ export async function loadBest<J, T>(id: string, patch: string, query: string, p
 	if (from === "30d") logger.info(`${id}: last 30 days used (${wide?.games} games, ${current?.games ?? 0} on ${patch})`);
 	return { ...best, from, timestamp: Date.now() - STATS_TTL + WIDE_TTL };
 }
+
+/** Data Dragon id to Lolalytics name. Wukong is the only one of the 173 that differs: he had no data at all. */
+export function lolalyticsAlias(ddId: string): string {
+	return ddId === "MonkeyKing" ? "wukong" : ddId.toLowerCase().replace(/['\s.]/g, "");
+}

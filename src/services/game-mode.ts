@@ -1,6 +1,7 @@
 import streamDeck from "@elgato/streamdeck";
 import { lcuConnector } from "./lcu-connector";
 import { lcuApi } from "./lcu-api";
+import { laneMemory } from "./my-lane";
 import type { GameflowPhase } from "../types/lol";
 
 const logger = streamDeck.logger.createScope("GameMode");
@@ -129,6 +130,7 @@ class GameModeService {
 
 		// Always get the phase (cheap, cached)
 		const phase = await lcuApi.getGameflowPhase();
+		await this.watchLane(phase);
 
 		// Only fetch the full session when we're actually in a lobby/game
 		// to avoid unnecessary requests when idling at "None"
@@ -153,6 +155,17 @@ class GameModeService {
 		}
 
 		this.update(mode, phase);
+	}
+
+	/** Keep the lane of the champ select for the game that follows, whatever keys are visible. */
+	private async watchLane(phase: GameflowPhase): Promise<void> {
+		if (phase === "ChampSelect") {
+			const session = await lcuApi.getChampSelectSession();
+			const me = session?.myTeam.find((p) => p.cellId === session.localPlayerCellId);
+			if (me) laneMemory.observe(me.championId, me.assignedPosition);
+		} else if (["Lobby", "Matchmaking", "ReadyCheck", "EndOfGame"].includes(phase)) {
+			laneMemory.forget();
+		}
 	}
 
 	private update(mode: GameMode, phase: GameflowPhase): void {
