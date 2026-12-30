@@ -6,7 +6,7 @@ import { UNKNOWN_CHAMPION_PENALTY } from "./player-profile";
 import { numPref } from "./prefs";
 import { DEFAULT_STATS_TIER } from "./rank-utils";
 import { toLane, type Lane } from "./my-lane";
-import { rankBanThreats, parseLaneTier, eligibleBlind, laneShares, aramLane, isLanePick, laneOffset, scaleOffset, type BanThreat, type LanePick, type LaneShares } from "./draft-scoring";
+import { rankBanThreats, poolBanThreats, laneBanThreats, parseLaneTier, eligibleBlind, laneShares, aramLane, isLanePick, laneOffset, scaleOffset, type BanThreat, type LanePick, type LaneShares } from "./draft-scoring";
 
 const logger = streamDeck.logger.createScope("ChampionStats");
 
@@ -226,9 +226,24 @@ export class ChampionStats {
 	 * Iron +0.19, Bronze +0.18, Silver +0.10, Gold +0.05 points a game, 2 to 6 standard errors.
 	 */
 	async getBanThreats(championAlias: string, lane: string, tier = "emerald_plus"): Promise<(MatchupData & BanThreat)[]> {
+		return rankBanThreats(await this.banMatchups(championAlias, lane, tier));
+	}
+
+	private async banMatchups(championAlias: string, lane: string, tier: string): Promise<MatchupData[]> {
 		const own = await this.getMatchups(championAlias, lane, tier);
 		const enough = own.reduce((t, m) => t + m.games, 0) >= MIN_OWN_TIER_GAMES;
-		return rankBanThreats(tier === DEFAULT_STATS_TIER || enough ? own : await this.getMatchups(championAlias, lane));
+		return tier === DEFAULT_STATS_TIER || enough ? own : this.getMatchups(championAlias, lane);
+	}
+
+	/** Bans before a champion is declared, for the ones you may play. */
+	async getPoolBans(pool: string[], lane: string, tier = DEFAULT_STATS_TIER): Promise<BanThreat[]> {
+		return poolBanThreats(await Promise.all(pool.map((alias) => this.banMatchups(alias, lane, tier))));
+	}
+
+	/** Bans when nothing is known of your champions. */
+	async getLaneBans(lane: string, tier = DEFAULT_STATS_TIER): Promise<BanThreat[]> {
+		const own = laneBanThreats(await this.getLanePicks(lane, tier));
+		return own.length > 0 || tier === DEFAULT_STATS_TIER ? own : laneBanThreats(await this.getLanePicks(lane));
 	}
 
 	/** Lane tier list (win rate, pick rate, games per champion), cached like the matchups. */

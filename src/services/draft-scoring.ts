@@ -39,18 +39,55 @@ export interface BanThreat extends MatchupLike {
  * Opponents that are not worse than average are never returned.
  */
 export function rankBanThreats<T extends MatchupLike>(matchups: T[]): (T & BanThreat)[] {
+	return worthBanning(banImpacts(matchups));
+}
+
+const worthBanning = <T extends BanThreat>(threats: T[]): T[] => threats.filter((t) => t.impact > 0).sort((a, b) => b.impact - a.impact);
+
+function banImpacts<T extends MatchupLike>(matchups: T[]): (T & BanThreat)[] {
 	const total = matchups.reduce((t, m) => t + m.games, 0);
 	if (total <= 0) return [];
 	const base = matchups.reduce((t, m) => t + (m.games / total) * m.winRateVs, 0);
+	return matchups.map((m) => {
+		const frac = m.games / total;
+		const harm = base - m.winRateVs;
+		return { ...m, share: +(frac * 100).toFixed(2), harm: +harm.toFixed(2), impact: frac * harm };
+	});
+}
 
-	return matchups
-		.map((m) => {
-			const frac = m.games / total;
-			const harm = base - m.winRateVs;
-			return { ...m, share: +(frac * 100).toFixed(2), harm: +harm.toFixed(2), impact: frac * harm };
-		})
-		.filter((t) => t.impact > 0)
-		.sort((a, b) => b.impact - a.impact);
+/**
+ * Bans before you have declared a champion: what each gives back on average over the champions you may play,
+ * the ones you would welcome with one of them counting against. Backtest (148 pools of 3 champions, best ban
+ * of 16.23 scored on 16.24, in points per game): Iron 0.176, Bronze 0.134, Silver 0.117, Gold 0.102, against
+ * 0.075 to 0.079 for the strongest champion of the lane and 0.157 to 0.212 once the champion is known.
+ */
+export function poolBanThreats(pool: MatchupLike[][]): BanThreat[] {
+	const lists = pool.map(banImpacts).filter((l) => l.length > 0);
+	const byAlias = new Map<string, BanThreat[]>();
+	for (const t of lists.flat()) byAlias.set(t.alias, [...(byAlias.get(t.alias) ?? []), t]);
+	return worthBanning([...byAlias.values()].map((seen) => {
+		// Absent from one list = hardly ever met there: counts as nothing, not as unknown
+		const over = (part: (t: BanThreat) => number): number => seen.reduce((t, x) => t + part(x), 0) / lists.length;
+		const games = seen.reduce((t, x) => t + x.games, 0);
+		return {
+			alias: seen[0].alias,
+			name: seen[0].name,
+			games,
+			winRateVs: +(seen.reduce((t, x) => t + x.winRateVs * x.games, 0) / games).toFixed(2),
+			share: +over((t) => t.share).toFixed(2),
+			harm: +over((t) => t.harm).toFixed(2),
+			impact: over((t) => t.impact),
+		};
+	}));
+}
+
+/**
+ * Bans when nothing is known of your champions: the strongest and most played of your lane. Only your lane:
+ * elsewhere a ban takes the champion from your team as often as from the other one.
+ */
+export function laneBanThreats(rows: LanePick[]): BanThreat[] {
+	const offset = laneOffset(rows);
+	return rankBanThreats(eligibleBlind(rows).map((r) => ({ alias: r.alias, name: r.name, games: r.games, winRateVs: +(100 - (r.wr - offset)).toFixed(2) })));
 }
 
 // ─────────── A scale where 50% is an even game ───────────

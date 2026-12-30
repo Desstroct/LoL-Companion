@@ -20,10 +20,11 @@ import { dataDragon } from "../services/data-dragon";
 import { championStats, ChampionStats, type PickResult } from "../services/champion-stats";
 import { getChampionIcon, prefetchChampionIcons } from "../services/lol-icons";
 import { teamEffects, guessLanes } from "../services/team-effects";
-import { findEnemyLaner, getUnavailableAliases } from "../services/champ-select-utils";
+import { findEnemyLaner, getUnavailableAliases, getTeamPlans } from "../services/champ-select-utils";
 import { playerProfile } from "../services/player-profile";
 import { getPref, setPref } from "../services/prefs";
 import { measured, rankPicks, shownMode, PICK_MODES, type PickMode, type RankedPick } from "../services/pick-ranking";
+import type { BanThreat } from "../services/draft-scoring";
 import { clearlyLosing } from "../services/insights";
 import { HoldDetector } from "../services/hold";
 import { decideLane, toLane, LaneLog, LANE_LABEL, type Lane } from "../services/my-lane";
@@ -43,6 +44,9 @@ function verdict(p: RankedPick): { tag: string; percent: string } {
 	if (p.hard) return { tag: "HARD", percent: `${measured(p).toFixed(0)}%` };
 	return { tag: p.isNew ? "NEW" : getTier(p.score), percent: `${p.score.toFixed(1)}%` };
 }
+
+/** Champions of yours a ban is chosen for, before you declare one. */
+const POOL_SIZE = 4;
 
 /** An empty answer is asked again after this: the first minutes of an install, or a short outage. */
 const RETRY_EMPTY_MS = 15_000;
@@ -391,10 +395,7 @@ export class SmartPick extends SingletonAction<SmartPickSettings> {
 			this.laneLog.note(a.id, mine);
 			state.lane = mine?.lane ?? null;
 
-			if (inBanPhase && !hovered) {
-				this.clearState(state, poll);
-				await this.showMessage(a, "BAN Advisor", "Hover your pick", "Ban\nHover pick");
-			} else if (!mine) {
+			if (!mine) {
 				this.clearState(state, poll);
 				await this.showMessage(a, "No role given: set it in settings", "Set role", inBanPhase ? "Ban\nSet role" : "Smart\nSet role");
 			} else if (inBanPhase) {
@@ -428,11 +429,34 @@ export class SmartPick extends SingletonAction<SmartPickSettings> {
 		return true;
 	}
 
+	/** Your champions of this lane, the ones you play most first. */
+	private async lanePool(lane: Lane, tier: string): Promise<string[]> {
+		const personal = playerProfile.getBonusMap();
+		if (personal.size === 0) return [];
+		const mains = playerProfile.getMainChampions(personal.size);
+		const rank = (name: string): number => mains.indexOf(dataDragon.getChampionByName(name)?.key ?? "");
+		return (await championStats.getBlindPicks(lane, personal, tier))
+			.filter((p) => p.comfort)
+			.sort((x, y) => rank(x.name) - rank(y.name))
+			.map((p) => p.alias);
+	}
+
 	/**
-	 * Ban Advisor — during the ban phase, suggest the champions to ban:
-	 * the hardest counters to the champion we intend to play (pick intent).
-	 * Reuses the counter data pipeline; shows OUR win rate vs each threat
-	 * (lower = more dangerous = higher ban priority).
+	 * The bans to propose and for whom: the champion you declared; before that, or without data for it,
+	 * the ones you may play; and when none is yours in this lane, the lane's strongest.
+	 */
+	private async findBans(declared: string | null, pool: string[], lane: Lane, tier: string, excluded: Set<string>): Promise<{ kind: "pick" | "pool" | "lane"; threats: BanThreat[] }> {
+		const top = (list: BanThreat[]): BanThreat[] => list.filter((t) => !excluded.has(t.alias)).slice(0, 3);
+		const forPick = declared ? top(await championStats.getBanThreats(declared, lane, tier)) : [];
+		if (forPick.length > 0) return { kind: "pick", threats: forPick };
+		const forPool = pool.length > 0 ? top(await championStats.getPoolBans(pool, lane, tier)) : [];
+		if (forPool.length > 0) return { kind: "pool", threats: forPool };
+		return { kind: "lane", threats: top(await championStats.getLaneBans(lane, tier)) };
+	}
+
+	/**
+	 * Ban Advisor — during the ban phase, the champions whose ban gives back the most (see findBans).
+	 * Shows OUR win rate vs each threat and how often it is the opponent; how often only, for the lane's strongest.
 	 */
 	private async updateBanAdvice(
 		a: DialAction<SmartPickSettings> | KeyAction<SmartPickSettings>,
@@ -442,30 +466,28 @@ export class SmartPick extends SingletonAction<SmartPickSettings> {
 		poll: number,
 	): Promise<void> {
 		const me = session.myTeam.find((p) => p.cellId === session.localPlayerCellId);
-		const intentId = me && (me.championPickIntent || me.championId);
-
-		if (!intentId || intentId <= 0) return;
-
-		const champ = dataDragon.getChampionByKey(String(intentId));
-		if (!champ) return;
-		const alias = ChampionStats.toLolalytics(champ.id);
+		const champ = dataDragon.getChampionByKey(String((me && (me.championPickIntent || me.championId)) || 0));
+		const declared = champ ? ChampionStats.toLolalytics(champ.id) : null;
 		const unavailable = getUnavailableAliases(session);
 
 		const label = LANE_LABEL[lane];
-		const title = `BAN ${label} · vs ${champ.name}`;
-		await this.openView(a, state, `ban:${intentId}:${lane}`, poll, title, `BAN ${label}\nSearching...`);
+		await this.openView(a, state, `ban:${declared}:${lane}`, poll, `BAN ${label}`, `BAN ${label}\nSearching...`);
 
 		const tier = playerProfile.getStatsTier();
-		const hash = `ban:${intentId}:${lane}:${tier}:${[...unavailable].sort().join(",")}`;
+		const own = await this.lanePool(lane, tier);
+		if (state.poll !== poll) return; // a newer poll goes on from here
+		const pool = own.filter((alias) => !unavailable.has(alias)).slice(0, POOL_SIZE);
+		const excluded = new Set([...unavailable, ...own, ...(declared ? [declared] : []), ...getTeamPlans(session)]);
+		const hash = `ban:${declared}:${lane}:${tier}:${pool.join(",")}:${[...excluded].sort().join(",")}`;
 		if (!this.mustLoad(state, hash, state.noBans)) return;
 
 		try {
 			// Ranked by what the ban gives back per game: how often the threat is your opponent x how much
 			// it hurts. Ranking by lowest win rate alone proposed champions seen in ~0.1% of games.
-			const threats = (await championStats.getBanThreats(alias, lane, tier))
-				.filter((t) => !unavailable.has(t.alias))
-				.slice(0, 3);
+			const { kind, threats } = await this.findBans(declared, pool, lane, tier, excluded);
 			if (state.wanted !== hash) return; // the draft moved on meanwhile
+			const title = `BAN ${label} · ${kind === "pick" ? `for ${champ?.name}` : kind === "pool" ? "your champions" : "lane threats"}`;
+			const heading = kind === "pick" ? `FOR ${champ?.name}` : kind === "pool" ? "MY POOL" : `BAN ${label}`;
 
 			// Personal matchup memory: "!" when you have lost most of your games against it (chance ruled out)
 			const enemyRecords = playerProfile.getEnemyRecordMap();
@@ -477,6 +499,8 @@ export class SmartPick extends SingletonAction<SmartPickSettings> {
 
 			state.lastHash = hash;
 			state.noBans = threats.length === 0;
+			const figures = (t: BanThreat): string => kind === "lane" ? `${t.share.toFixed(1)}% seen` : `${t.winRateVs.toFixed(0)}%·${t.share.toFixed(1)}%${struggles(t.name)}`;
+			logger.info(`Bans for ${lane} (${kind}${kind === "pool" ? ` of ${pool.length}` : ""}): ${threats.map((t) => t.name).join(", ")}`);
 
 			if (threats.length === 0) {
 				state.wanted = "";
@@ -501,7 +525,7 @@ export class SmartPick extends SingletonAction<SmartPickSettings> {
 							icon: icon ?? "",
 							name: shortName,
 							// "47%·2.3%": your win rate against it, and how often it is your opponent
-							wr: { value: `${t.winRateVs.toFixed(0)}%·${t.share.toFixed(1)}%${struggles(t.name)}`, color: wrColor } as string | { value: string; color: string },
+							wr: { value: figures(t), color: wrColor } as string | { value: string; color: string },
 						};
 					}),
 				);
@@ -517,7 +541,7 @@ export class SmartPick extends SingletonAction<SmartPickSettings> {
 				const icon = await getChampionIcon(top.alias);
 				if (state.wanted !== hash) return;
 				await a.setImage(icon ?? "");
-				await a.setTitle(`BAN ${label}\n${top.name}\n${top.winRateVs.toFixed(0)}%·${top.share.toFixed(1)}%${struggles(top.name)}`);
+				await a.setTitle(`${heading}\n${top.name}\n${figures(top)}`);
 			}
 		} catch (e) {
 			logger.error(`Ban advice error: ${e}`);

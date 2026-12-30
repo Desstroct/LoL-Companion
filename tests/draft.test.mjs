@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { loadTs, fixture } from "./helpers/load.mjs";
 import { STREAMDECK, DISK_CACHE, THROTTLED_FETCH, dataDragonStub, champKey } from "./helpers/stubs.mjs";
 
-const { rankBanThreats, parseLaneTier, eligibleBlind, scaleOffset, BLIND_MIN_GAMES } = await loadTs("src/services/draft-scoring.ts");
+const { rankBanThreats, parseLaneTier, eligibleBlind, scaleOffset, poolBanThreats, laneBanThreats, BLIND_MIN_GAMES } = await loadTs("src/services/draft-scoring.ts");
 
 const M = (alias, winRateVs, games) => ({ alias, name: alias, winRateVs, games });
 
@@ -197,4 +197,26 @@ test("blind picks of the player's rank; yours stay when that rank hardly plays t
   globalThis.__fetch = (url) => (url.includes("tier=iron") ? null : answer(url));
   assert.equal((await new stats.ChampionStats().getBlindPicks("middle", undefined, "iron")).length, usual.length, "no answer for the rank: the usual list");
   globalThis.__fetch = answer;
+});
+
+test("bans for several champions: what hurts one and helps the other cancels out", () => {
+  const a = [M("x", 40, 100), M("y", 48, 100), M("z", 55, 800)], b = [M("x", 70, 100), M("y", 46, 100), M("z", 50, 800)];
+  const bans = poolBanThreats([a, b]);
+  assert.equal(rankBanThreats(a)[0].alias, "x");
+  assert.equal(bans[0].alias, "y");
+  assert.ok(!bans.some((t) => t.alias === "x"));
+  assert.equal(bans[0].winRateVs, 47);
+  assert.equal(bans[0].share, 10);
+  const once = poolBanThreats([[M("q", 40, 100), M("z", 50, 900)], [M("z", 50, 1000)]]).find((t) => t.alias === "q");
+  assert.equal(once.share, 5, "met with one champion only: half as often");
+  assert.deepEqual(poolBanThreats([]), []);
+});
+
+test("bans of a lane: strong and often met, on the even scale", async () => {
+  const row = (alias, wr, games) => ({ alias, name: alias, key: alias, wr, pr: 5, games });
+  const bans = laneBanThreats([row("strong", 54, 60000), row("rare", 58, 3000), row("some", 55, 10000), row("weak", 50, 100000)]);
+  assert.deepEqual(bans.map((t) => t.alias), ["strong", "some"]);
+  assert.ok(bans[0].winRateVs < 49 && bans[0].winRateVs > 46);
+  assert.ok((await cs.getLaneBans("middle")).length > 3);
+  assert.ok((await cs.getPoolBans(["darius"], "top")).length > 3);
 });

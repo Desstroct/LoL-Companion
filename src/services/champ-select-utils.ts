@@ -128,6 +128,20 @@ export function championMatchesLane(champ: { tags: string[] }, lane: string): bo
 	return championLaneScore(champ.tags, lane) > 0;
 }
 
+/** Champions not to ban for the team's sake: those a teammate has declared, and those one is about to ban. */
+export function getTeamPlans(session: ChampSelectSession): Set<string> {
+	const mates = session.myTeam.filter((p) => p.cellId !== session.localPlayerCellId);
+	const cells = new Set(mates.map((p) => p.cellId));
+	const keys = [
+		...mates.map((p) => p.championId || p.championPickIntent),
+		...session.actions.flat().filter((act) => act.type === "ban" && cells.has(act.actorCellId)).map((act) => act.championId),
+	];
+	return new Set(keys.flatMap((key) => {
+		const champ = key > 0 ? dataDragon.getChampionByKey(String(key)) : undefined;
+		return champ ? [ChampionStats.toLolalytics(champ.id)] : [];
+	}));
+}
+
 /**
  * Get set of champion aliases (Lolalytics format) that are banned or already picked.
  */

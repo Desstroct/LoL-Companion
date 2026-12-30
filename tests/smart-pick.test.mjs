@@ -18,9 +18,11 @@ export const championStats = {
   getBlindPicks: (lane) => globalThis.__stats.picks(lane),
   getBestOverallPick: (enemies, lane) => globalThis.__stats.picks(lane, enemies),
   getBanThreats: (alias, lane) => globalThis.__stats.bans(alias, lane),
+  getPoolBans: (pool, lane) => globalThis.__stats.poolBans(pool, lane),
+  getLaneBans: (lane) => globalThis.__stats.laneBans(lane),
 };`,
   "team-effects": "export const teamEffects = { refine: async (p) => p }; export const guessLanes = (players) => players.filter((p) => p.lane);",
-  "player-profile": "export const playerProfile = { getBonusMap: () => new Map(), getEnemyRecordMap: () => new Map(), getVersion: () => 1, getStatsTier: () => 'gold' };",
+  "player-profile": "export const playerProfile = { getBonusMap: () => globalThis.__stats.bonus ?? new Map(), getMainChampions: () => globalThis.__stats.mains ?? [], getEnemyRecordMap: () => new Map(), getVersion: () => 1, getStatsTier: () => 'gold' };",
 });
 
 const pick = (name) => ({ alias: name.toLowerCase(), name, score: 53, details: "", comfort: true, counter: 53, synergy: 0, personal: 0 });
@@ -38,6 +40,8 @@ beforeEach(() => {
   stats.shares = async () => SHARES;
   stats.picks = async (lane) => { stats.asked.push(lane); return LANE_PICKS[lane].map(pick); };
   stats.bans = async (alias, lane) => { stats.asked.push(`ban ${alias} ${lane}`); return [{ alias: "zed", name: "Zed", winRateVs: 47, share: 2.3, impact: 0.1 }]; };
+  stats.poolBans = async () => []; stats.laneBans = async () => [];
+  stats.bonus = stats.mains = undefined;
   sp = new SmartPick();
   key = surface("key", "k");
   dial = surface("dial", "d");
@@ -146,7 +150,8 @@ test("bans use the assigned lane, name it, and need a role too", async () => {
   await poll(draft({ position: "bottom", intent: "Jinx", ban: true }));
   assert.deepEqual([...new Set(stats.asked)], ["ban jinx bottom"]);
   assert.match(dial.shown.title, /BAN BOT/);
-  assert.match(key.shown.title, /BAN BOT\nZed/);
+  assert.match(dial.shown.title, /for Jinx$/);
+  assert.equal(key.shown.title, "FOR Jinx\nZed\n47%·2.3%");
   stats.asked.length = 0;
   await appear({ role: "auto" });
   await poll(draft({ intent: "Lux", ban: true }));
@@ -159,7 +164,7 @@ test("bans: hovering again after leaving the champion shows the bans again", asy
   const hover = draft({ position: "bottom", intent: "Jinx", ban: true });
   await poll(hover);
   await poll(draft({ position: "bottom", ban: true }));
-  assert.match(key.shown.title, /Hover pick/);
+  assert.doesNotMatch(key.shown.title + dial.all(), /Jinx/);
   assert.equal(key.shown.image, "");
   await poll(hover);
   assert.match(key.shown.title, /Zed/);
@@ -412,4 +417,62 @@ test("a hard matchup is said on the key and the dial, with the measured chances"
   await poll(draft({ position: "bottom" }));
   assert.match(key.shown.title, /^HARD ★Jinx\nBOT 47%$/);
   assert.equal(dial.shown.champ1_wr, "HARD 47%");
+});
+
+// ── Bans before and after a champion is declared ──
+const threat = (name) => ({ alias: name.toLowerCase(), name, winRateVs: 47, share: 5, impact: 0.1 });
+/** Jinx, Ashe and Caitlyn are mine, Ashe the most played */
+function mine() {
+  stats.bonus = new Map([["1", {}]]);
+  stats.mains = ["Ashe", "Ahri", "Jinx", "Caitlyn"].map(champKey);
+  stats.poolBans = async (pool) => { stats.asked.push(`pool ${pool}`); return ["Draven", "Jinx", "Twitch", "Zed"].map(threat); };
+  stats.laneBans = async (lane) => { stats.asked.push(`lane ${lane}`); return [threat("Nilah")]; };
+}
+const bansAsked = () => stats.asked.filter((x) => / /.test(x));
+
+test("no champion declared: bans for the ones I play, then for the one I declare, and back", async () => {
+  mine();
+  await appear();
+  const none = draft({ position: "bottom", ban: true });
+  await poll(none);
+  assert.deepEqual([...new Set(bansAsked())], ["pool ashe,jinx,caitlyn"], "most played first");
+  assert.equal(key.shown.title, "MY POOL\nDraven\n47%·5.0%");
+  assert.match(dial.shown.title, /BAN BOT · your champions/);
+  assert.doesNotMatch(dial.all(), /Jinx/, "never one of mine");
+  await poll(draft({ position: "bottom", intent: "Jinx", ban: true }));
+  assert.match(key.shown.title, /^FOR Jinx\nZed/);
+  await poll(none);
+  assert.match(key.shown.title, /^MY POOL\nDraven/);
+});
+
+test("none of mine in the lane: the lane's strongest, without a personal win rate", async () => {
+  mine();
+  stats.bonus = new Map();
+  await appear();
+  await poll(draft({ position: "bottom", ban: true }));
+  assert.equal(key.shown.title, "BAN BOT\nNilah\n5.0% seen");
+  assert.match(dial.shown.title, /lane threats/);
+});
+
+test("a declared champion without data keeps the bans of my pool", async () => {
+  mine();
+  stats.bans = async () => [];
+  await appear();
+  await poll(draft({ position: "bottom", intent: "Zac", ban: true }));
+  assert.match(key.shown.title, /^MY POOL\nDraven/);
+});
+
+test("never the champion a teammate declared or is banning, nor one already gone", async () => {
+  mine();
+  await appear();
+  const session = draft({ position: "bottom", ban: true, allies: [["", "middle"], ["", "top"]] });
+  session.myTeam[1].championPickIntent = Number(champKey("Draven"));
+  await poll(session);
+  assert.match(key.shown.title, /Twitch/);
+  session.actions[0].push({ actorCellId: 2, type: "ban", isInProgress: true, completed: false, championId: Number(champKey("Twitch")) });
+  await poll(structuredClone(session));
+  assert.match(key.shown.title, /Zed/);
+  session.actions[0].push({ actorCellId: 7, type: "ban", isInProgress: false, completed: true, championId: Number(champKey("Ashe")) });
+  await poll(structuredClone(session));
+  assert.equal(bansAsked().at(-1), "pool jinx,caitlyn", "a banned champion of mine no longer counts");
 });
