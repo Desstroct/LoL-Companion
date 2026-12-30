@@ -3,6 +3,7 @@ import { lcuApi } from "./lcu-api";
 import { gameMode } from "./game-mode";
 import { dataDragon } from "./data-dragon";
 import { DiskCache } from "./disk-cache";
+import { DEFAULT_STATS_TIER, statsTier } from "./rank-utils";
 import { coachInsights, mergeGames, type CoachInsight, type PlayedGame } from "./insights";
 
 const logger = streamDeck.logger.createScope("PlayerProfile");
@@ -28,6 +29,8 @@ const PROFILE_TTL = 5 * 60 * 1000;
 
 /** Retry delay when the LCU has not loaded the match history yet. */
 const EMPTY_HISTORY_RETRY_MS = 30 * 1000;
+/** A finished game joins the history within minutes: look more often until it does. */
+const GAME_ARRIVAL_MS = 10 * 60 * 1000;
 
 interface MatchEntry {
 	gameId: number;
@@ -80,12 +83,19 @@ export class PlayerProfile {
 	private insights: CoachInsight[] = [];
 	private enemyRecords = new Map<string, EnemyRecord>();
 	private mains: string[] = [];
+	private games: PlayedGame[] = [];
+	private puuid = "";
+	private tier = DEFAULT_STATS_TIER;
+	/** Newest game listed, any queue: tells when the one just finished has arrived */
+	private newest = 0;
+	private inGame = false;
+	private waitingFor: { after: number; until: number } | null = null;
 	private fetchedAt = 0;
 	private version = 0;
 	private refreshPromise: Promise<void> | null = null;
-	/** gameId → matchup record; games are immutable so the TTL is long */
 	/** The player's games, kept beyond the ~60 the client lists; one entry per account */
 	private playedCache = new DiskCache<PlayedGame[]>("played-games.json", 10 * 365 * 24 * 60 * 60 * 1000, 20);
+	/** gameId → matchup record; games are immutable so the TTL is long */
 	private gameCache = new DiskCache<GameRecord>("matchup-memory.json", 90 * 24 * 60 * 60 * 1000, 300);
 
 	/**
@@ -127,11 +137,31 @@ export class PlayerProfile {
 		return this.mains.slice(0, count);
 	}
 
+	/** Lolalytics tier whose blind picks and bans suit the player's rank (see statsTier). */
+	getStatsTier(): string {
+		this.refreshIfStale();
+		return this.tier;
+	}
+
+	/** Your Summoner's Rift games, newest last, and whose they are. */
+	getGames(): { puuid: string; games: PlayedGame[] } {
+		this.refreshIfStale();
+		return { puuid: this.puuid, games: this.games };
+	}
+
+	/** The game just finished is not in the list yet. */
+	isWaitingForGame(): boolean {
+		return this.waitingFor !== null && Date.now() < this.waitingFor.until;
+	}
+
 	/** Clear cached data (e.g. on LCU disconnect). */
 	invalidate(): void {
 		this.bonusByKey = new Map();
 		this.insights = [];
 		this.mains = [];
+		this.games = [];
+		this.puuid = "";
+		this.tier = DEFAULT_STATS_TIER;
 		this.enemyRecords = new Map();
 		this.fetchedAt = 0;
 	}
@@ -143,8 +173,12 @@ export class PlayerProfile {
 
 	/** Nothing new can appear in the match history while a game is being played. */
 	private refreshIfStale(): void {
-		if (this.refreshPromise || Date.now() - this.fetchedAt <= PROFILE_TTL) return;
-		if (this.fetchedAt > 0 && gameMode.getPhase() === "InProgress") return;
+		const now = Date.now();
+		const playing = gameMode.getPhase() === "InProgress";
+		if (this.inGame && !playing) this.waitingFor = { after: this.newest, until: now + GAME_ARRIVAL_MS };
+		this.inGame = playing;
+		if (this.refreshPromise || now - this.fetchedAt <= (this.isWaitingForGame() ? EMPTY_HISTORY_RETRY_MS : PROFILE_TTL)) return;
+		if (this.fetchedAt > 0 && playing) return;
 		this.refreshPromise = this.refresh()
 			.catch((e) => { logger.warn(`Profile refresh failed: ${e}`); })
 			.finally(() => { this.refreshPromise = null; });
@@ -154,10 +188,14 @@ export class PlayerProfile {
 		const summoner = await lcuApi.getCurrentSummoner();
 		if (!summoner) return;
 
-		const [masteries, matches] = await Promise.all([
+		const [masteries, matches, ranked] = await Promise.all([
 			lcuApi.getChampionMastery(),
 			this.fetchRecentMatches(),
+			lcuApi.getCurrentRankedStats(),
 		]);
+		if (ranked) this.setTier(statsTier(ranked.queueMap));
+		this.newest = Math.max(0, ...matches.map((m) => m.gameCreation));
+		if (this.waitingFor && this.newest > this.waitingFor.after) this.waitingFor = null;
 
 		// Aggregate per champion key
 		const perChamp = new Map<string, ChampPersonal>();
@@ -212,6 +250,11 @@ export class PlayerProfile {
 		this.fetchedAt = Date.now();
 		this.version++;
 		logger.info(`Profile refreshed: ${map.size} champions, ${this.insights.length} insights, ${this.enemyRecords.size} enemy records (${matches.length} recent matches)`);
+	}
+
+	private setTier(tier: string): void {
+		if (tier !== this.tier) logger.info(`Blind picks and bans: ${tier} statistics`);
+		this.tier = tier;
 	}
 
 	/**
@@ -288,6 +331,8 @@ export class PlayerProfile {
 		});
 		const games = mergeGames((await this.playedCache.getRaw(puuid))?.data ?? [], listed);
 		await this.playedCache.set(puuid, games);
+		this.games = games;
+		this.puuid = puuid;
 		return coachInsights(games, (id) => dataDragon.getChampionByKey(String(id))?.name ?? `#${id}`);
 	}
 

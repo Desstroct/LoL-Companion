@@ -10,13 +10,22 @@ import {
 import streamDeck from "@elgato/streamdeck";
 import { lcuConnector } from "../services/lcu-connector";
 import { playerProfile } from "../services/player-profile";
-import type { CoachInsight } from "../services/insights";
+import { laneRecords } from "../services/lane-records";
+import { numPref } from "../services/prefs";
+import { gameMode } from "../services/game-mode";
+import type { GameflowPhase } from "../types/lol";
+import { brake, lossesInARow, type CoachInsight } from "../services/insights";
 
 const logger = streamDeck.logger.createScope("CoachInsights");
+
+/** Phases in which the player can still stop without leaving anyone. */
+const FREE_PHASES: ReadonlySet<GameflowPhase> = new Set<GameflowPhase>(["None", "Lobby", "Matchmaking", "WaitingForStats", "PreEndOfGame", "EndOfGame"]);
 
 /**
  * Coach Insights action — what your own Summoner's Rift games show (League client, up to 300 kept):
  *
+ *   TAKE A BREAK               — losses in a row, first while they last, never in a draft or a game
+ *   LAST GAME, GOLD AT 15      — last game: gold against your lane opponent, farm against your average
  *   FORM, MOST PLAYED          — facts
  *   STRONG ON / WEAKER ON      — a champion against your other games
  *   AFTER A LOSS, GAME LENGTH  — same, only when chance does not explain it (see insights.ts)
@@ -67,13 +76,39 @@ export class CoachInsights extends SingletonAction {
 	}
 
 	private cycle(actionId: string, delta: number): void {
-		const insights = playerProfile.getInsights();
+		const insights = this.list();
 		if (insights.length === 0) return;
 		const cur = this.indexMap.get(actionId) ?? 0;
 		const next = ((cur + delta) % insights.length + insights.length) % insights.length;
 		this.indexMap.set(actionId, next);
 		this.lastDisplay.delete(actionId);
 	}
+
+	/** What the last game says first, then the longer view. */
+	private list(): CoachInsight[] {
+		const { puuid, games } = playerProfile.getGames();
+		const version = playerProfile.getVersion();
+		if (version !== this.readVersion && games.length > 0) {
+			this.readVersion = version;
+			laneRecords.update(puuid, games).catch((e) => logger.warn(`Lane records: ${e}`));
+		}
+		// In a draft or a game, "take a break" would read as leaving it; before the last game is listed, it may be a win
+		const canStop = FREE_PHASES.has(gameMode.getPhase()) && !playerProfile.isWaitingForGame();
+		const losses = lossesInARow(games, Date.now());
+		const lane = laneRecords.insight(puuid, games);
+		// A new game: back to the first page, where it is
+		const news = `${games.at(-1)?.id}|${lane !== null}`;
+		if (news !== this.lastNews) this.indexMap.clear();
+		this.lastNews = news;
+		return [
+			...(losses >= numPref("tiltStreak") && canStop ? [brake(losses)] : []),
+			...(lane ? [lane] : []),
+			...playerProfile.getInsights(),
+		];
+	}
+
+	private readVersion = -1;
+	private lastNews = "";
 
 	private startPolling(): void {
 		if (this.pollInterval) return;
@@ -101,7 +136,7 @@ export class CoachInsights extends SingletonAction {
 			return;
 		}
 
-		const insights = playerProfile.getInsights();
+		const insights = this.list();
 
 		if (insights.length === 0) {
 			for (const a of this.actions) {
@@ -118,7 +153,7 @@ export class CoachInsights extends SingletonAction {
 		for (const a of this.actions) {
 			const idx = Math.min(this.indexMap.get(a.id) ?? 0, insights.length - 1);
 			const ins: CoachInsight = insights[idx];
-			const displayKey = `${idx}|${ins.label}|${ins.value}|${ins.detail}`;
+			const displayKey = `${idx}/${insights.length}|${ins.label}|${ins.value}|${ins.detail}`;
 			if (this.lastDisplay.get(a.id) === displayKey) continue;
 			this.lastDisplay.set(a.id, displayKey);
 
@@ -132,7 +167,7 @@ export class CoachInsights extends SingletonAction {
 				});
 			} else {
 				await a.setImage("");
-				await a.setTitle(`${ins.label}\n${ins.value}`);
+				await a.setTitle(ins.key ?? `${ins.label}\n${ins.value.replace(" · ", "\n")}`);
 			}
 		}
 	}

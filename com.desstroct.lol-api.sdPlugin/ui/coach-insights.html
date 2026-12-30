@@ -20,6 +20,14 @@
     <div class="ctrl-section">
         <div class="ctrl-section__title">Insights (rotate dial / press key to cycle)</div>
         <div class="ctrl-row">
+            <span class="ctrl-row__key">Take a break</span>
+            <span class="ctrl-row__val">First page while you are on a losing streak, until a win or a 3 hour break. Never during a draft or a game</span>
+        </div>
+        <div class="ctrl-row">
+            <span class="ctrl-row__key">Gold at 15</span>
+            <span class="ctrl-row__val">Your last game at 15 minutes: gold against your lane opponent, farm against your average on that champion (3+ games)</span>
+        </div>
+        <div class="ctrl-row">
             <span class="ctrl-row__key">Form, Most played</span>
             <span class="ctrl-row__val">Facts, no conclusion</span>
         </div>
@@ -40,6 +48,10 @@
             <span class="ctrl-row__val">A pattern shows only with 15+ games on each side and when chance explains it less than 5% of the time</span>
         </div>
     </div>
+
+    <sdpi-item label="Losses in a row">
+        <sdpi-range setting="tiltStreak" global min="2" max="6" step="1" default="3" showlabels></sdpi-range>
+    </sdpi-item>
 
     <div class="lol-footer">Your Summoner's Rift games: about 60 from the client, up to 300 kept as you play</div>
 </body>

@@ -134,7 +134,7 @@ test("session preparation: a forgotten role does not choose the lane to prepare"
     "champion-stats": `export class ChampionStats { static toLolalytics(id) { return id.toLowerCase(); } }
 export const championStats = { getLaneShares: async () => globalThis.__shares, getBlindPicks: async (lane) => { globalThis.__prepared = lane; return []; } };`,
     "item-builds": "export const itemBuilds = {};", "rune-data": "export const runeData = {};", "build-extras": "export const buildExtras = {};", "team-effects": "export const teamEffects = {};",
-    "player-profile": "export const playerProfile = { getBonusMap: () => new Map() };", "game-mode": "export const gameMode = {};", "lcu-connector": "export const lcuConnector = {};",
+    "player-profile": "export const playerProfile = { getBonusMap: () => new Map(), getStatsTier: () => 'gold' };", "game-mode": "export const gameMode = {};", "lcu-connector": "export const lcuConnector = {};",
     prefs: "export const getPref = async () => globalThis.__role;", lolalytics: "export const outcomeOf = () => undefined;",
   });
   globalThis.__shares = new Map([[champKey("Jinx"), JINX], [champKey("Lux"), LUX]]);

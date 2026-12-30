@@ -20,7 +20,7 @@ export const championStats = {
   getBanThreats: (alias, lane) => globalThis.__stats.bans(alias, lane),
 };`,
   "team-effects": "export const teamEffects = { refine: async (p) => p }; export const guessLanes = (players) => players.filter((p) => p.lane);",
-  "player-profile": "export const playerProfile = { getBonusMap: () => new Map(), getEnemyRecordMap: () => new Map(), getVersion: () => 1 };",
+  "player-profile": "export const playerProfile = { getBonusMap: () => new Map(), getEnemyRecordMap: () => new Map(), getVersion: () => 1, getStatsTier: () => 'gold' };",
 });
 
 const pick = (name) => ({ alias: name.toLowerCase(), name, score: 53, details: "", comfort: true, counter: 53, synergy: 0, personal: 0 });

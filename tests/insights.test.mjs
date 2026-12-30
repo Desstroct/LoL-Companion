@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { loadTs } from "./helpers/load.mjs";
 import { STREAMDECK, DISK_CACHE, dataDragonStub, champKey } from "./helpers/stubs.mjs";
 
-const { coachInsights, chanceOf, clearlyLosing, mergeGames } = await loadTs("src/services/insights.ts");
+const { coachInsights, chanceOf, clearlyLosing, mergeGames, lossesInARow } = await loadTs("src/services/insights.ts");
 
 /** Same draws at every run. */
 function random(seed) {
@@ -78,10 +78,11 @@ test("games are kept once each, the oldest leave first", () => {
 const lcu = globalThis.__lcu = {};
 const { PlayerProfile } = await loadTs("src/services/player-profile.ts", {
   "@elgato/streamdeck": STREAMDECK, "disk-cache": DISK_CACHE, "data-dragon": dataDragonStub,
-  "game-mode": "export const gameMode = { getPhase: () => 'None' };",
+  "game-mode": "export const gameMode = { getPhase: () => globalThis.__lcu.phase ?? 'None' };",
   "lcu-api": `export const lcuApi = {
   getCurrentSummoner: async () => ({ puuid: globalThis.__lcu.me }),
   getChampionMastery: async () => globalThis.__lcu.mastery,
+  getCurrentRankedStats: async () => globalThis.__lcu.ranked ?? null,
   get: async (url) => (url.includes("/matches") ? { games: { games: globalThis.__lcu.matches } } : null),
 };`,
 });
@@ -109,4 +110,44 @@ test("the games the client no longer lists are still counted, for each account a
   lcu.matches = [match(9, "Jinx")];
   await profile.refresh();
   assert.equal(played(), "1 of 1 games");
+});
+
+test("losses in a row stop at a win, at a long break and at a remake that is no loss", () => {
+  const now = 100 * HOUR;
+  const g = (hoursAgo, win, duration = 1800) => ({ id: hoursAgo, at: now - hoursAgo * HOUR, duration, champion: 1, win });
+  assert.equal(lossesInARow([g(4, true), g(3, false), g(2, false), g(1, false)], now), 3);
+  assert.equal(lossesInARow([g(9, false), g(2, false), g(1, false)], now), 2, "the one of this morning is another session");
+  assert.equal(lossesInARow([g(2, false), g(1.5, true, 200), g(1, false)], now), 2);
+  assert.equal(lossesInARow([g(2, false), g(1, true)], now), 0);
+  assert.equal(lossesInARow([g(6, false), g(5, false), g(4, false)], now), 0, "the break has been taken");
+  assert.equal(lossesInARow([], now), 0);
+});
+
+test("the statistics follow the rank up to Gold, solo queue first", async () => {
+  const profile = new PlayerProfile();
+  const tierFor = async (solo, flex) => { lcu.ranked = { queueMap: { RANKED_SOLO_5x5: { tier: solo }, RANKED_FLEX_SR: { tier: flex } } }; await profile.refresh(); return profile.getStatsTier(); };
+  assert.equal(await tierFor("GOLD", "BRONZE"), "gold");
+  assert.equal(await tierFor("", "BRONZE"), "bronze");
+  assert.equal(await tierFor("PLATINUM", "IRON"), "emerald_plus");
+  assert.equal(await tierFor("NONE", ""), "emerald_plus");
+  profile.setTier("iron");
+  profile.invalidate();
+  assert.equal(profile.tier, "emerald_plus", "another account may log in");
+});
+
+test("after a game the history is looked at more often, until the game is in it", async () => {
+  const profile = new PlayerProfile();
+  lcu.matches = [match(1, "Jinx")];
+  await profile.refresh();
+  const poll = async (secondsLater) => { profile.fetchedAt = Date.now() - secondsLater * 1000; const v = profile.getVersion(); profile.getGames(); await profile.refreshPromise; return profile.getVersion() > v; };
+  assert.equal(await poll(60), false);
+  lcu.phase = "InProgress";
+  assert.equal(await poll(1000), false, "nothing new during a game");
+  lcu.phase = "EndOfGame";
+  assert.equal(await poll(60), true);
+  assert.equal(await poll(60), true, "still not listed");
+  lcu.matches.push(match(2, "Jinx"));
+  assert.equal(await poll(60), true);
+  assert.equal(await poll(60), false, "it arrived");
+  assert.equal(profile.getGames().games.length, 2);
 });

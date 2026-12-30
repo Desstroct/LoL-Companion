@@ -4,6 +4,7 @@ import { loadBest, lolalyticsAlias, STATS_TTL } from "./lolalytics";
 import { DiskCache } from "./disk-cache";
 import { UNKNOWN_CHAMPION_PENALTY } from "./player-profile";
 import { numPref } from "./prefs";
+import { DEFAULT_STATS_TIER } from "./rank-utils";
 import { toLane, type Lane } from "./my-lane";
 import { rankBanThreats, parseLaneTier, eligibleBlind, laneShares, aramLane, isLanePick, laneOffset, scaleOffset, type BanThreat, type LanePick, type LaneShares } from "./draft-scoring";
 
@@ -41,6 +42,9 @@ export function getDamageType(champ: { tags: string[] }): "ap" | "ad" | "mixed" 
 	if (primary === "Tank") return "mixed";
 	return "mixed";
 }
+
+/** Games of a champion in one rank before its opponents there say more than those of emerald_plus. */
+const MIN_OWN_TIER_GAMES = 5000;
 
 /** One scored pick suggestion. `score` = counter + synergy + personal; the parts are kept apart for the ranking modes. */
 export interface PickResult {
@@ -218,9 +222,13 @@ export class ChampionStats {
 	 * Opponents worth banning when you play `championAlias` on `lane`, ranked by what the ban gives back
 	 * per game: how often the threat is your opponent x how much worse that matchup is than your average.
 	 * Ranking by lowest win rate alone proposed champions seen in ~0.1% of games (see draft-scoring.ts).
+	 * With the player's own rank up to Gold, three bans give back more (28 champion lanes, 16.23 to 16.24):
+	 * Iron +0.19, Bronze +0.18, Silver +0.10, Gold +0.05 points a game, 2 to 6 standard errors.
 	 */
 	async getBanThreats(championAlias: string, lane: string, tier = "emerald_plus"): Promise<(MatchupData & BanThreat)[]> {
-		return rankBanThreats(await this.getMatchups(championAlias, lane, tier));
+		const own = await this.getMatchups(championAlias, lane, tier);
+		const enough = own.reduce((t, m) => t + m.games, 0) >= MIN_OWN_TIER_GAMES;
+		return rankBanThreats(tier === DEFAULT_STATS_TIER || enough ? own : await this.getMatchups(championAlias, lane));
 	}
 
 	/** Lane tier list (win rate, pick rate, games per champion), cached like the matchups. */
@@ -239,10 +247,10 @@ export class ChampionStats {
 			return champ ? { alias: ChampionStats.toLolalytics(champ.id), name: champ.name } : null;
 		};
 
-		const best = await loadBest(`tiers:${lane}`, currentPatch, `ep=tier&lane=${lane}`, (json: Parameters<typeof parseLaneTier>[0]) => {
+		const best = await loadBest(tier === DEFAULT_STATS_TIER ? `tiers:${lane}` : `tiers:${lane}:${tier}`, currentPatch, `ep=tier&lane=${lane}`, (json: Parameters<typeof parseLaneTier>[0]) => {
 			const rows = parseLaneTier(json, lane, resolve);
 			return eligibleBlind(rows).length >= 10 ? { data: rows, games: rows.reduce((s, r) => s + r.games, 0) } : null;
-		});
+		}, tier);
 		if (!best) return (await this.tierCache.fallback(key)) ?? [];
 		await this.tierCache.set(key, best.data, best.timestamp);
 		return best.data;
@@ -312,9 +320,14 @@ export class ChampionStats {
 		const all = await this.getLanePicks(lane, tier);
 		const offset = laneOffset(all);
 		const rows = eligibleBlind(all).filter((r) => isLanePick(r, lane, shares));
-		return rows
-			.map((r) => this.scoreCandidate(r.alias, r.name, r.wr - offset, personalBonuses, "tier"))
-			.sort((a, b) => b.score - a.score);
+		const picks = rows.map((r) => this.scoreCandidate(r.alias, r.name, r.wr - offset, personalBonuses, "tier"));
+		if (tier !== DEFAULT_STATS_TIER) {
+			// Too few games of a champion in this rank: yours must not vanish for that. No list at all: the usual one
+			const listed = new Set(picks.map((p) => p.alias));
+			const usual = await this.getBlindPicks(lane, personalBonuses);
+			picks.push(...usual.filter((p) => (p.comfort || listed.size === 0) && !listed.has(p.alias)));
+		}
+		return picks.sort((a, b) => b.score - a.score);
 	}
 
 	/**
@@ -378,7 +391,7 @@ export class ChampionStats {
 		}
 		const currentPatch = `${patchParts[0]}.${patchParts[1]}`;
 
-		const best = await loadBest(`matchups:${championAlias}:${lane}`, currentPatch, `ep=counter&p=d&c=${championAlias}&lane=${lane}`, (json: LolalyticCounterResponse) => {
+		const best = await loadBest(tier === DEFAULT_STATS_TIER ? `matchups:${championAlias}:${lane}` : `matchups:${championAlias}:${lane}:${tier}`, currentPatch, `ep=counter&p=d&c=${championAlias}&lane=${lane}`, (json: LolalyticCounterResponse) => {
 			if (!Array.isArray(json?.counters)) return null;
 			const data: MatchupData[] = [];
 			const offset = scaleOffset(json.stats?.avgWr);
@@ -395,7 +408,7 @@ export class ChampionStats {
 				});
 			}
 			return data.length > 0 ? { data, games: data.reduce((s, m) => s + m.games, 0) } : null;
-		});
+		}, tier);
 		if (best) {
 			logger.info(`${best.data.length} matchups for ${championAlias} ${lane} (${best.from})`);
 			await this.cache.set(key, best.data, best.timestamp);

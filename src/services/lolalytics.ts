@@ -37,10 +37,10 @@ export const outcomeOf = (id: string): "patch" | "30d" | "failed" | undefined =>
  * @param query parameters other than the common ones, e.g. "ep=rune&c=ahri&lane=middle"
  * @param parse null when the answer holds nothing usable
  */
-export async function loadBest<J, T>(id: string, patch: string, query: string, parse: (json: J) => Loaded<T> | null): Promise<Best<T> | null> {
+export async function loadBest<J, T>(id: string, patch: string, query: string, parse: (json: J) => Loaded<T> | null, tier = "emerald_plus"): Promise<Best<T> | null> {
 	let down = false;
 	const load = async (p: string): Promise<Loaded<T> | null> => {
-		const url = `${API}?${query}&v=1&patch=${p}&tier=emerald_plus&queue=ranked&region=all`;
+		const url = `${API}?${query}&v=1&patch=${p}&tier=${tier}&queue=ranked&region=all`;
 		for (let attempt = 1; ; attempt++) {
 			try {
 				const response = await throttledFetch(url, { signal: AbortSignal.timeout(10_000) });

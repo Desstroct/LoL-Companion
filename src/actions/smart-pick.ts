@@ -455,13 +455,14 @@ export class SmartPick extends SingletonAction<SmartPickSettings> {
 		const title = `BAN ${label} · vs ${champ.name}`;
 		await this.openView(a, state, `ban:${intentId}:${lane}`, poll, title, `BAN ${label}\nSearching...`);
 
-		const hash = `ban:${intentId}:${lane}:${[...unavailable].sort().join(",")}`;
+		const tier = playerProfile.getStatsTier();
+		const hash = `ban:${intentId}:${lane}:${tier}:${[...unavailable].sort().join(",")}`;
 		if (!this.mustLoad(state, hash, state.noBans)) return;
 
 		try {
 			// Ranked by what the ban gives back per game: how often the threat is your opponent x how much
 			// it hurts. Ranking by lowest win rate alone proposed champions seen in ~0.1% of games.
-			const threats = (await championStats.getBanThreats(alias, lane))
+			const threats = (await championStats.getBanThreats(alias, lane, tier))
 				.filter((t) => !unavailable.has(t.alias))
 				.slice(0, 3);
 			if (state.wanted !== hash) return; // the draft moved on meanwhile
@@ -594,7 +595,7 @@ export class SmartPick extends SingletonAction<SmartPickSettings> {
 			if (picks.length < 3) {
 				blind = true;
 				titleStr = titleFor(true);
-				picks = usable(await championStats.getBlindPicks(lane, personal));
+				picks = usable(await championStats.getBlindPicks(lane, personal, playerProfile.getStatsTier()));
 			} else {
 				// Your champion must not vanish because this matchup is rare: its win rate in the lane stands in
 				const listed = new Set(picks.map((p) => p.alias));

@@ -161,3 +161,40 @@ test("a pick against an opponent carries the games behind it, a blind one does n
   assert.ok((await cs.getBestOverallPick(["darius"], "top")).every((p) => p.games >= 50));
   assert.ok((await cs.getBlindPicks("middle")).every((p) => p.games === undefined));
 });
+
+// ── The player's own rank ──
+const answer = globalThis.__fetch;
+const asked = () => (globalThis.__fetchCalls ?? []).map((u) => new URL(u).searchParams).map((q) => `${q.get("ep")} ${q.get("tier")}`);
+const scaled = (json, games, wr = (c) => c.vsWr) => ({ ...json, stats: { avgWr: 42.9 }, counters: json.counters.map((c) => ({ ...c, n: Math.round(c.n * games), vsWr: wr(c) })) });
+
+test("bans come from the player's rank when it has enough games, on its own scale", async () => {
+  const raw = fixture("counters-darius-top.json");
+  const total = raw.counters.reduce((t, c) => t + c.n, 0);
+  let games = 1;
+  globalThis.__fetch = (url) => (url.includes("tier=iron") ? scaled(raw, games, (c) => c.vsWr - 8.79) : answer(url));
+  const iron = await new stats.ChampionStats().getBanThreats("darius", "top", "iron");
+  const usual = await new stats.ChampionStats().getBanThreats("darius", "top");
+  assert.ok(Math.abs(iron[0].winRateVs - usual[0].winRateVs) < 0.02, "42.9% on average is an even game in Iron");
+  assert.ok(asked().includes("counter iron"));
+  games = 4000 / total;
+  const thin = await new stats.ChampionStats().getBanThreats("darius", "top", "iron");
+  assert.deepEqual(thin.map((t) => [t.alias, t.games]), usual.map((t) => [t.alias, t.games]), "too few games: the usual statistics");
+  globalThis.__fetch = answer;
+});
+
+test("blind picks of the player's rank; yours stay when that rank hardly plays them", async () => {
+  const json = structuredClone(fixture("tier-middle.json"));
+  const rows = Object.values(json.tier).flatMap((b) => Object.entries(b.lane.middle.cid));
+  const usual = await cs.getBlindPicks("middle");
+  const mine = usual[3];
+  const mineKey = champKey(mine.name);
+  for (const [k, r] of rows) if (k === mineKey || k === champKey(usual[4].name)) r.games = 100;
+  globalThis.__fetch = (url) => (url.includes("ep=tier") && url.includes("tier=iron") ? json : answer(url));
+  const names = (await new stats.ChampionStats().getBlindPicks("middle", new Map([[mineKey, { bonus: 1, comfort: true }]]), "iron")).map((p) => p.name);
+  assert.ok(names.includes(mine.name));
+  assert.ok(!names.includes(usual[4].name));
+  assert.equal(new Set(names).size, names.length);
+  globalThis.__fetch = (url) => (url.includes("tier=iron") ? null : answer(url));
+  assert.equal((await new stats.ChampionStats().getBlindPicks("middle", undefined, "iron")).length, usual.length, "no answer for the rank: the usual list");
+  globalThis.__fetch = answer;
+});

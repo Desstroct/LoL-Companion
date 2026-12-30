@@ -28,6 +28,8 @@ export interface CoachInsight {
 	detail: string;
 	/** Display color (#hex) */
 	color: string;
+	/** Text for a key, when label and value are not the right summary */
+	key?: string;
 }
 
 /** Games needed on each side of a comparison. */
@@ -138,6 +140,27 @@ export function coachInsights(played: PlayedGame[], nameOf: (champion: number) =
 	}
 	return out;
 }
+
+/** Losses in a row up to now, all in one sitting: 0 once a game is won or three hours have passed. */
+export function lossesInARow(played: PlayedGame[], now: number): number {
+	const games = played.filter((g) => g.duration >= REMAKE).sort((a, b) => b.at - a.at);
+	let until = now;
+	let losses = 0;
+	for (const g of games) {
+		if (g.win || until - (g.at + g.duration * 1000) >= SAME_SESSION_MS) break;
+		losses++;
+		until = g.at;
+	}
+	return losses;
+}
+
+/** A fact and what to do with it. Says nothing about the chances of the next game: they are not measured. */
+export const brake = (losses: number): CoachInsight => ({
+	label: "TAKE A BREAK",
+	value: `${losses} losses in a row`,
+	detail: "Or play a normal game",
+	color: RED,
+});
 
 /** Add the games the client lists to those already kept, newest last. The client only lists about 60. */
 export function mergeGames(kept: PlayedGame[], listed: PlayedGame[], max = 300): PlayedGame[] {

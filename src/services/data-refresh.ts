@@ -160,9 +160,10 @@ class DataRefresh {
 			},
 			async () => (await buildExtras.get(alias, lane)) !== null,
 			async () => (await championStats.getCounters(alias, lane)).length > 0,
+			async () => (await championStats.getBanThreats(alias, lane, playerProfile.getStatsTier())).length > 0,
 		]);
 		if (myLane) {
-			const candidates = await championStats.getBlindPicks(myLane, playerProfile.getBonusMap());
+			const candidates = await championStats.getBlindPicks(myLane, playerProfile.getBonusMap(), playerProfile.getStatsTier());
 			tasks.push(...candidates.slice(0, CANDIDATES).map((c) => () => teamEffects.preload("build-full", c.alias, myLane)));
 		}
 		return { tasks, champions: picks.length };

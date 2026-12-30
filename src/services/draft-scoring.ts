@@ -59,13 +59,13 @@ export function rankBanThreats<T extends MatchupLike>(matchups: T[]): (T & BanTh
 const USUAL_AVERAGE = 51.67;
 
 /**
- * Points to take off a Lolalytics win rate. Its emerald_plus champions win 51.67% on average, not 50: read
+ * Points to take off a Lolalytics win rate. Its emerald_plus champions win 51.67% on average, not 50 (42.9 in Iron): read
  * from both sides, a matchup added up to 103-105%, and the picks against a known opponent, taken from the
  * opponent's page, looked 1.67 points worse than they are.
  */
 export function scaleOffset(average: unknown): number {
 	const avg = Number(average);
-	return (avg >= 48 && avg <= 55 ? avg : USUAL_AVERAGE) - 50;
+	return (avg >= 40 && avg <= 60 ? avg : USUAL_AVERAGE) - 50;
 }
 
 /** Same for a lane tier list, which gives no average: the one of its games. */

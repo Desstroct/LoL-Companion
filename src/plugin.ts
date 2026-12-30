@@ -73,6 +73,7 @@ import { runeData } from "./services/rune-data";
 import { teamEffects } from "./services/team-effects";
 import { buildExtras } from "./services/build-extras";
 import { playerProfile } from "./services/player-profile";
+import { laneRecords } from "./services/lane-records";
 import { loadPrefs } from "./services/prefs";
 
 streamDeck.logger.setLevel("info");
@@ -99,6 +100,7 @@ async function flushCaches() {
 			buildExtras.flushCache(),
 			teamEffects.flushCache(),
 			playerProfile.flushCache(),
+			laneRecords.flushCache(),
 		]);
 	} catch { /* swallow */ }
 }

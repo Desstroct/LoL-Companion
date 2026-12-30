@@ -9,6 +9,20 @@ const TIER_BASE_LP: Record<string, number> = {
 	MASTER: 2800, GRANDMASTER: 2900, CHALLENGER: 3000,
 };
 
+/** Statistics used for a player the rank says nothing special about. */
+export const DEFAULT_STATS_TIER = "emerald_plus";
+/**
+ * Ranks whose own statistics choose better blind picks. Backtest (five best of 16.23, scored on 16.24 in
+ * the same rank, five lanes): Iron +1.2 points, Bronze +0.8, Silver +0.6, Gold +0.3, Platinum +0.07 = nothing.
+ */
+const OWN_STATS_TIERS = new Set(["IRON", "BRONZE", "SILVER", "GOLD"]);
+
+/** Lolalytics tier for this player: solo queue rank, else flex, else the default. */
+export function statsTier(queues: Record<string, { tier?: string } | undefined> | undefined): string {
+	const rank = [queues?.RANKED_SOLO_5x5?.tier, queues?.RANKED_FLEX_SR?.tier].find((t) => t && t !== "NONE" && t !== "NA");
+	return rank && OWN_STATS_TIERS.has(rank) ? rank.toLowerCase() : DEFAULT_STATS_TIER;
+}
+
 /** LP offset per division within a tier. */
 const DIV_LP: Record<string, number> = { IV: 0, III: 100, II: 200, I: 300 };
 

@@ -2,7 +2,7 @@
 
 A comprehensive League of Legends companion plugin for Elgato Stream Deck and Stream Deck+.
 
-**Version:** 1.6.2  
+**Version:** 1.7.0  
 **Author:** Desstroct  
 **License:** Proprietary
 
@@ -41,7 +41,7 @@ A comprehensive League of Legends companion plugin for Elgato Stream Deck and St
 | Action | Description | Stream Deck+ |
 | -------- | ------------- | -------------- |
 | **Session Stats** | Wins, losses, LP delta, and streaks (with tilt guard) | Dial: switch queue |
-| **Coach Insights** | Your form and most played champion; strong or weak champions, losses in a row and game length only when chance is ruled out | Dial: cycle insights |
+| **Coach Insights** | After a game, your gold against your lane opponent and your farm at 15 minutes; a stop sign after 3 losses in a row; your form and most played champion; strong or weak champions, losses in a row and game length only when chance is ruled out | Dial: cycle insights |
 
 ## Supported Game Modes
 
