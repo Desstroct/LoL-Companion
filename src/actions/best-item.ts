@@ -22,9 +22,9 @@ import { getItemIcon, prefetchItemIcons } from "../services/lol-icons";
 import { HoldDetector } from "../services/hold";
 import { flagPref, getPref } from "../services/prefs";
 import { assessGameState, adaptOrderToState, type GameState } from "../services/game-state";
-import { canComeForward, cachedUniverse, itemPopularity, mergePlan, planPath, PATH_MAX_DEPTH, type PathStep } from "../services/item-paths";
+import { canComeForward, lateItems, cachedUniverse, itemPopularity, mergePlan, planPath, PATH_MAX_DEPTH, type PathStep } from "../services/item-paths";
 import { COMPLETED_COST, suggest, placeItem, NEED_TAG, type Suggestion } from "../services/situational";
-import { boughtAs, withoutExclusive, wrongStyle } from "../services/item-rules";
+import { boughtAs, exclusive, withoutExclusive, wrongStyle } from "../services/item-rules";
 import { itemLookups, readEnemyNeeds } from "../services/enemy-needs";
 import { championStats } from "../services/champion-stats";
 import { countItems, itemProgress, startedFirst, type ItemInfoOf } from "../services/item-progress";
@@ -417,12 +417,15 @@ export class BestItem extends SingletonAction {
 			// Adapt boots to enemy damage type when player hasn't bought boots yet
 			// Conditional path: the next items follow what is actually owned (see item-paths.ts)
 			const plan = flagPref("conditionalItems") ? planBuild(state.currentBuild, style, playerItemIds) : null;
-			const rawBuild = withoutExclusive(
+			const usual = withoutExclusive(
 				plan ? plan.build : state.currentBuild.fullBuild,
 				[...playerItemIds],
 				(id) => isItemOwned(id, playerItemIds),
 				spareItems(state.currentBuild, style),
 			);
+			// The bot lane quest moves the boots to a slot of their own: six items besides them
+			const bootsApart = lane === "bottom";
+			const rawBuild = bootsApart ? withSixthItem(usual, state.currentBuild, style, [...playerItemIds]) : usual;
 			const planShare = new Map((plan?.steps ?? []).map((s) => [s.item, s.share] as const));
 			const playerHasBoots = [...playerItemIds].some((id) => getTier2Boots().has(id));
 			const bootsAdapted = (!playerHasBoots && enemyType)
@@ -489,7 +492,7 @@ export class BestItem extends SingletonAction {
 							item_icon: firstIcon ?? "",
 							part_icon: "",
 							title: thin ? { value: "STARTING·LOW DATA", color: "#E67E22" } : { value: `STARTING${styleLabel}`, color: "#FFD700" },
-							item_name: truncate(firstName, 18),
+							item_name: firstName,
 							cost_text: startItems.length > 1 ? `+ ${truncate(secondName, 14)}` : "",
 							gold_bar: { value: 0, bar_fill_c: "#888888" },
 							status_text: `~${formatGold(totalCost)}`,
@@ -522,7 +525,11 @@ export class BestItem extends SingletonAction {
 				let nextIdx = this.findNextItemIndex(build, playerItemIds, waitsForBoots);
 				if (nextIdx === -1 && waitsForBoots) nextIdx = this.findNextItemIndex(build, playerItemIds, false);
 
-				if (nextIdx === -1 || finishedCount(myItems) >= INVENTORY_SLOTS) {
+				if (finishedCount(myItems, bootsApart) >= INVENTORY_SLOTS) {
+					nextIdx = bootsApart ? build.findIndex((id) => dataDragon.isBootsItem(id) && !isItemOwned(id, playerItemIds)) : -1;
+				}
+
+				if (nextIdx === -1) {
 					// Full build complete!
 					if (a.isDial()) {
 						await showDial(a, "best-item", {
@@ -607,7 +614,7 @@ export class BestItem extends SingletonAction {
 				await showDial(a, "best-item", {
 					item_icon: itemIcon ?? "",
 					title: thin ? { value: `${displaySlotLabel.split("·")[0]}·LOW DATA`, color: "#E67E22" } : { value: displaySlotLabel, color: "#FFD700" },
-					item_name: truncate(itemName, 18),
+					item_name: itemName,
 					cost_text: costText,
 					gold_bar: {
 						value: owned ? 100 : goldProgress,
@@ -757,10 +764,18 @@ function nextIsUsual(current: ItemBuild, before: number[], after: number[], play
 
 const INVENTORY_SLOTS = 6;
 
-/** Slots taken for good: finished items, boots and the support item. With six, a seventh item was still proposed. */
-function finishedCount(items: { itemID: number }[]): number {
+/** One more item for the bot lane, among those bought last on this champion. */
+function withSixthItem(build: number[], current: ItemBuild, style: "ap" | "ad" | null, owned: number[]): number[] {
+	if (build.length > INVENTORY_SLOTS) return build;
+	const sixth = (current.paths ? lateItems(current.paths) : []).find((id) =>
+		!build.includes(id) && !wrongStyle(itemLookups.tagsOf(id), style) && ![...build, ...owned].some((o) => exclusive(o, id)));
+	return sixth === undefined ? build : [...build, sixth];
+}
+
+/** Slots taken for good: finished items, the support item, and boots unless they have their own slot. */
+function finishedCount(items: { itemID: number }[], bootsApart: boolean): number {
 	return items.filter(({ itemID }) =>
-		itemLookups.costOf(itemID) >= COMPLETED_COST || getTier2Boots().has(itemID) || itemLookups.tagsOf(itemID).includes("GoldPer")).length;
+		itemLookups.costOf(itemID) >= COMPLETED_COST || (!bootsApart && getTier2Boots().has(itemID)) || itemLookups.tagsOf(itemID).includes("GoldPer")).length;
 }
 
 /** The champion's items of this style, most played first. */

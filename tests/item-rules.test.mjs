@@ -71,3 +71,12 @@ test("AP Malphite starts with an AP item, not with the tank item that suits any 
   assert.equal(first(2500), AP);
   assert.equal(first(500), TANK, "9% of the games do not make a style");
 });
+
+test("boots upgraded by the mid quest are boots, whatever Riot's tags say", async () => {
+  const { tagUpgradedBoots } = await loadTs("src/services/item-rules.ts");
+  const it = { 1001: { tags: ["Boots"] }, 1042: { tags: ["AttackSpeed"] }, 3006: { tags: ["Boots"], from: ["1001", "1042"] }, 3172: { tags: ["AttackSpeed"], from: ["3006"] }, 3170: { tags: ["Boots"], from: ["3006"] }, 6: { tags: ["Damage"], from: ["1042"] } };
+  tagUpgradedBoots(it);
+  assert.deepEqual(it[3172].tags, ["AttackSpeed", "Boots"]);
+  assert.deepEqual(it[3170].tags, ["Boots"], "not twice");
+  assert.deepEqual(it[6].tags, ["Damage"]);
+});

@@ -86,6 +86,16 @@ export function withoutUnadvised(sets: ItemSets): ItemSets {
 	return out;
 }
 
+/**
+ * Boots upgraded by the mid lane quest are boots. Riot's data lacks the tag on Gunmetal Greaves, so their owner
+ * was told to buy Berserker's Greaves again.
+ */
+export function tagUpgradedBoots(items: Record<string, { tags: string[]; from?: string[] }>): void {
+	for (const item of Object.values(items)) {
+		if (item.from?.length === 1 && items[item.from[0]]?.tags.includes("Boots") && !item.tags.includes("Boots")) item.tags.push("Boots");
+	}
+}
+
 /** Items that get another id once charged: Muramana, Seraph's Embrace, Fimbulwinter. */
 const CHARGED: Record<number, number> = { 3042: 3004, 3040: 3003, 3121: 3119 };
 

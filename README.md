@@ -2,7 +2,7 @@
 
 A comprehensive League of Legends companion plugin for Elgato Stream Deck and Stream Deck+.
 
-**Version:** 1.11.0  
+**Version:** 1.11.1  
 **Author:** Desstroct  
 **License:** Proprietary
 

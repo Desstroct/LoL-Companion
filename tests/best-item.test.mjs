@@ -74,14 +74,14 @@ const allButBoots = FIXED.filter((id) => id !== GREAVES);
 test("defensive boots only for champions who really buy them", async () => {
   const usual = await show({ mine: allButBoots.slice(0, 4), enemies: adTeam, bootsShare: { [GREAVES]: 0.99, [STEELCAPS]: 0.007 } });
   const adapted = await show({ mine: allButBoots.slice(0, 4), enemies: adTeam });
-  assert.equal(usual.item_name, "Berserker's Greav…");
+  assert.equal(usual.item_name, "Berserker's Greaves");
   assert.equal(adapted.item_name, "Plated Steelcaps");
 });
 
 test("Magical Footwear: no boots proposed while waiting for the free ones", async () => {
   const mine = allButBoots.slice(0, 4);
-  assert.equal((await show({ mine })).item_name, "Berserker's Greav…");
-  assert.notEqual((await show({ mine, runes: [8304] })).item_name, "Berserker's Greav…");
+  assert.equal((await show({ mine })).item_name, "Berserker's Greaves");
+  assert.notEqual((await show({ mine, runes: [8304] })).item_name, "Berserker's Greaves");
 });
 
 test("a charged item counts as the one bought: no Manamune for the owner of Muramana", async () => {
@@ -195,7 +195,7 @@ test("the key says what to do now: buy, buy a part, or how much is missing", asy
   assert.match((await key({ mine: [DORAN], gold: 10 }))[0], /^\d\.\dk\nNEED$/);
   assert.match((await key({ mine: [DORAN], gold: full, thin: true }))[0], /\nBUY\nLow data$/);
   assert.deepEqual(await key({}), [`${cost(DORAN)}g\nSTART\nDoran's Blade`, [`icon:${DORAN}`]]);
-  assert.match((await key({ mine: FIXED }))[0], /^BUILD\nDONE\n/);
+  assert.match((await key({ mine: [...Object.keys(items).map(Number).filter((id) => items[id].gold.total >= 2000 && !boots(id)).slice(0, 6), GREAVES] }))[0], /^BUILD\nDONE\n/);
 });
 
 test("losing or facing a fed enemy never changes the first item for one that nobody buys first", async () => {
@@ -223,8 +223,30 @@ test("losing or facing a fed enemy never changes the first item for one that nob
   assert.doesNotMatch(t.title.value, /vs/);
 });
 
-test("six finished items: no seventh is proposed", async () => {
-  const others = Object.keys(items).map(Number).filter((id) => items[id].gold.total >= 2000 && !FIXED.includes(id) && !boots(id)).slice(0, 5);
+const others = Object.keys(items).map(Number).filter((id) => items[id].gold.total >= 2000 && !FIXED.includes(id) && !boots(id)).slice(0, 6);
+
+test("bot lane: the boots have their own slot, six items besides them", async () => {
+  assert.match((await show({ mine: [DORAN] })).title, /^NEXT \d\/7/);
+  assert.notEqual((await show({ mine: [...others.slice(0, 5), GREAVES] })).item_name, "Complete!", "five items and the boots");
   assert.equal((await show({ mine: [...others, GREAVES] })).item_name, "Complete!");
-  assert.notEqual((await show({ mine: [...others.slice(1), GREAVES] })).item_name, "Complete!");
+  assert.equal((await show({ mine: others })).item_name, items[GREAVES].name, "six items, the boots are missing");
+  // The whole usual build: a sixth item follows, a new one that is not boots
+  const sixth = (await show({ mine: FIXED })).item_name;
+  const id = Number(Object.keys(items).find((k) => items[k].name === sixth));
+  assert.ok(id && !FIXED.includes(id) && !boots(id), sixth);
+  assert.equal((await show({ mine: [...FIXED, id] })).item_name, "Complete!");
+});
+
+test("elsewhere the boots take one of the six slots", async () => {
+  const mid = async (mine) => {
+    const shown = {};
+    await show({ mine });
+    globalThis.__game.allPlayers[0].position = "MIDDLE";
+    globalThis.__actions = [{ id: "d", isDial: () => true, isKey: () => false, setFeedback: async (f) => Object.assign(shown, f) }];
+    await new BestItem().updateAll();
+    return shown;
+  };
+  assert.match((await mid([DORAN])).title.value, /^NEXT \d\/6/);
+  assert.equal((await mid([...others.slice(0, 5), GREAVES])).item_name, "Complete!");
+  assert.notEqual((await mid([...others.slice(0, 4), GREAVES])).item_name, "Complete!");
 });

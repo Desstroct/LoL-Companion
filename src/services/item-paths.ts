@@ -260,6 +260,13 @@ export function mergePlan(
 	return ordered.slice(0, size);
 }
 
+/** The items of the longest builds known, most played first: what is bought last, unlike `itemPopularity`. */
+export function lateItems(data: PathData): number[] {
+	const games = new Map<number, number>();
+	for (const [s, g] of data.steps[PATH_MAX_DEPTH] ?? []) for (const id of ids(s)) games.set(id, (games.get(id) ?? 0) + g);
+	return [...games].sort((a, b) => b[1] - a[1]).map(([id]) => id);
+}
+
 const popularityCache = new WeakMap<PathData, Map<number, number>>();
 
 /** Games in which each item of the pool appears, across every path entry (a ranking, not a win rate). */

@@ -1,5 +1,6 @@
 import streamDeck from "@elgato/streamdeck";
 import type { DdChampion, DdSummonerSpell, DdItem } from "../types/lol";
+import { tagUpgradedBoots } from "./item-rules";
 
 const logger = streamDeck.logger.createScope("DataDragon");
 
@@ -136,6 +137,7 @@ export class DataDragon {
 				`${DD_BASE}/cdn/${latest}/data/en_US/item.json`,
 			);
 			if (itemData?.data) {
+				tagUpgradedBoots(itemData.data);
 				for (const [id, item] of Object.entries(itemData.data)) {
 					tmpItems.set(id, item);
 				}
@@ -406,6 +408,7 @@ export class DataDragon {
 		const data = await this.fetchJson<{ data: Record<string, DdItem> }>(url);
 
 		if (data?.data) {
+			tagUpgradedBoots(data.data);
 			for (const [id, item] of Object.entries(data.data)) {
 				this.items.set(id, item);
 			}
