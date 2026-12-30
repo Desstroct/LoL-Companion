@@ -6,6 +6,11 @@ export function formatGold(gold: number): string {
 	return g >= 1000 ? `${(Math.floor(g / 100) / 10).toFixed(1)}k` : `${g}g`;
 }
 
+/** What is still missing: rounded up, for the opposite reason. */
+export function formatNeed(gold: number): string {
+	return formatGold(gold >= 1000 ? Math.ceil(gold / 100) * 100 : Math.ceil(gold));
+}
+
 /**
  * The live game gives the COMBINE cost of an item as its price (Berserker's Greaves: 300, not 1100; seen
  * in a real game, patch 16.24). Replace it by the full price, so that a finished item is not worth less

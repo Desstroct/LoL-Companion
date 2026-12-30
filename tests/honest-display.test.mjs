@@ -3,6 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { loadTs } from "./helpers/load.mjs";
 import { STREAMDECK } from "./helpers/stubs.mjs";
+import { wordsOf } from "./helpers/actions.mjs";
 
 const SDK = `${STREAMDECK}\nexport const action = () => (c) => c; export class SingletonAction { get actions() { return globalThis.__actions; } }`;
 const ICONS = "export const getChampionIconByName = async () => null; export const getRankedEmblemIcon = async () => null;";
@@ -10,7 +11,7 @@ const CLIENT = "export const gameClient = { getAllData: async () => globalThis._
 
 const surface = (dial) => {
   const shown = {};
-  return { id: dial ? "dial" : "key", shown, isDial: () => dial, setFeedback: async (f) => Object.assign(shown, f), setImage: async () => {}, setTitle: async (title) => { shown.title = title; } };
+  return { id: dial ? "dial" : "key", shown, isDial: () => dial, setFeedback: async (f) => Object.assign(shown, f), setImage: async (image) => { shown.title = ""; shown.key = wordsOf(image); }, setTitle: async (title) => { shown.title = title; } };
 };
 const player = (team, championName, more = {}) => ({
   team, championName, position: "TOP", level: 9, isDead: false, respawnTimer: 0, items: [],
@@ -19,6 +20,8 @@ const player = (team, championName, more = {}) => ({
 
 test("gold is short, whole and never rounded up", async () => {
   const { formatGold } = await loadTs("src/services/gold.ts");
+  const { formatNeed } = await loadTs("src/services/gold.ts");
+  assert.deepEqual([850.2, 1201].map(formatNeed), ["851g", "1.3k"], "what is missing is rounded up");
   assert.deepEqual([843.21, 1000, 1299.9, 2850, 0, -5].map(formatGold), ["843g", "1.0k", "1.2k", "2.8k", "0g", "0g"]);
 });
 
@@ -46,7 +49,21 @@ test("Lane Intel gives the respawn time without telling to push, and one step of
   };
   const [dial, key] = await show({ isDead: true, respawnTimer: 19.4 });
   assert.equal(dial.spike_text.value, "💀 Foe dead 20s");
-  assert.match(key.title, /💀20s/);
+  assert.equal(key.key, "9v9\nFOE DEAD\n20s");
+  assert.equal((await show({ level: 10 }))[1].key, "9v10\nEVEN\n0g");
+  const lane = async (foe, mine = {}) => {
+    globalThis.__actions = [surface(false)];
+    globalThis.__game = { events: { Events: [] }, allPlayers: [player("ORDER", "Shaco", mine), player("CHAOS", "Yorick", foe)] };
+    await new LaneIntel().updateAll();
+    return globalThis.__actions[0].shown.key;
+  };
+  const item = (price) => ({ items: [{ itemID: 1, price, count: 1 }] });
+  const farm = (creepScore) => ({ scores: { kills: 0, deaths: 0, assists: 0, creepScore, wardScore: 0 } });
+  assert.equal(await lane(item(650)), "9v9\nBEHIND\n-650g");
+  assert.equal(await lane({}, item(1300)), "9v9\nAHEAD\n+1.3k");
+  assert.equal(await lane(farm(80)), "9v9\nBEHIND\n-30 CS");
+  assert.equal(await lane(farm(80), item(1300)), "9v9\nEVEN\n+1.3k", "one says ahead, the other behind");
+  assert.equal(await lane({ level: 11 }), "9v11\nBEHIND\n0g");
   const cs = async (creepScore) => (await show({ scores: { kills: 0, deaths: 0, assists: 0, creepScore, wardScore: 0 } }))[0].items_text;
   assert.deepEqual(await cs(60), { value: "CS -10 · Itm even", color: "#AAAAAA" });
   assert.equal((await cs(70)).color, "#E74C3C");
@@ -69,6 +86,14 @@ test("Comp Check describes the enemy team and does not judge yours", async () =>
     assert.equal(s.ally_text.color, "#FFFFFF");
   }
   assert.equal((await show(["ad"], ["ad", "ad", "ad"])).advice_text.value, "→ Stack armor");
+  const key = async (...a) => {
+    globalThis.__actions = [surface(false)];
+    await new CompCheck().render(...a);
+    return globalThis.__actions[0].shown.key;
+  };
+  assert.equal(await key(["ad"], ["ad", "ad", "ad"]), "BUY\nARMOR\nvs 3AD");
+  assert.equal(await key(["ad", "ap"], ["ad"], { need: "antiheal", who: ["Soraka"] }), "BUY\nANTI-HEAL\nvs Soraka");
+  assert.equal(await key(["ad", "ap"], ["ad"]), "TEAMS\n1AP 1AD\nvs 1AD");
 });
 
 test("Session Stats suggests a break between games only, and survives a change of page", async () => {
@@ -90,14 +115,14 @@ test("Session Stats suggests a break between games only, and survives a change o
   await s.updateAll();
   assert.equal(dial.shown.streak_text.value, "💀 3L");
   assert.notEqual(dial.shown.champ_text.value, "Take a break?");
-  assert.doesNotMatch(key.shown.title, /Break/);
+  assert.equal(key.shown.key, "SESSION\n±0 LP\n0W 3L");
   globalThis.__phase = "Lobby";
   await s.updateAll();
   assert.equal(dial.shown.champ_text.value, "Take a break?");
-  assert.match(key.shown.title, /^0W 3L\n±0 LP\n💀 3L\nBreak\?$/);
+  assert.equal(key.shown.key, "SESSION\n±0 LP\n3L · Break?");
 
-  key.shown.title = "";
+  key.shown.key = "";
   s.onWillDisappear({ action: key });
   await s.updateAll();
-  assert.match(key.shown.title, /^0W 3L/, "the session is not lost, and the key is drawn again");
+  assert.equal(key.shown.key, "SESSION\n±0 LP\n3L · Break?", "the session is not lost, and the key is drawn again");
 });

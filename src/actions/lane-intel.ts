@@ -6,6 +6,7 @@ import {
 } from "@elgato/streamdeck";
 import streamDeck from "@elgato/streamdeck";
 import { gameClient } from "../services/game-client";
+import { KEY, photoKey, showKey, showText } from "../services/key-image";
 import { gameMode } from "../services/game-mode";
 import { getChampionIconByName } from "../services/lol-icons";
 import type { GamePlayer } from "../types/lol";
@@ -53,7 +54,7 @@ export class LaneIntel extends SingletonAction {
 				spike_text: "",
 			});
 		}
-		return ev.action.setTitle("Lane\nIntel");
+		return showText(ev.action, "Lane\nIntel");
 	}
 
 	override onWillDisappear(ev: WillDisappearEvent): void | Promise<void> {
@@ -91,8 +92,7 @@ export class LaneIntel extends SingletonAction {
 					spike_text: spike,
 				});
 			} else {
-				await a.setImage("");
-				await a.setTitle(`Lane\n${level}`);
+				await showText(a, `Lane\n${level}`);
 			}
 		}
 	}
@@ -179,7 +179,7 @@ export class LaneIntel extends SingletonAction {
 		}
 
 		// ── Render (dedup) ──
-		const displayKey = `${enemy.championName}|${levelStr}|${statStr}|${spikeStr}|${duelStr}`;
+		const displayKey = `${enemy.championName}|${levelStr}|${statStr}|${spikeStr}|${duelStr}|${diff}`;
 		const icon = enemy.championName ? await getChampionIconByName(enemy.championName) : null;
 
 		for (const a of this.actions) {
@@ -205,13 +205,21 @@ export class LaneIntel extends SingletonAction {
 					spike_text: { value: spikeStr, color: spikeColor },
 				});
 			} else {
-				if (icon) await a.setImage(icon);
-				const alertShort = enemy.isDead
-					? `💀${Math.ceil(enemy.respawnTimer)}s`
-					: spikeStr.startsWith("⚠") ? "⚠" : "";
-				const diffShort = Math.abs(diff) < itemGap ? "" : ` ${diff > 0 ? "+" : "-"}${formatGold(Math.abs(diff))}`;
-				const csShort = csDiff === 0 ? "" : `CS${csSign}${csDiff}`;
-				await a.setTitle(`${myLevel}v${foeLevel}${diffShort}\n${alertShort || csShort}`);
+				// Minions or items (or 2 levels) say who is ahead; when they disagree, nobody clearly is
+				const levels = myLevel - foeLevel;
+				const ahead = csDiff >= csGap || diff >= itemGap || levels >= 2;
+				const behind = csDiff <= -csGap || diff <= -itemGap || levels <= -2;
+				const [head, color] = enemy.isDead ? ["FOE DEAD", KEY.good]
+					: ahead && !behind ? ["AHEAD", KEY.good]
+					: behind && !ahead ? ["BEHIND", KEY.bad]
+					: ["EVEN", KEY.quiet];
+				const main = enemy.isDead ? `${Math.ceil(enemy.respawnTimer)}s`
+					: Math.abs(diff) >= itemGap || csDiff === 0 ? `${diff > 0 ? "+" : diff < 0 ? "-" : ""}${formatGold(Math.abs(diff))}`
+					: `${csSign}${csDiff} CS`;
+				await showKey(a, photoKey({
+					art: [icon], head, main, color,
+					badge: { text: `${myLevel}v${foeLevel}`, color: levels > 0 ? KEY.good : levels < 0 ? KEY.bad : KEY.even },
+				}));
 			}
 		}
 	}

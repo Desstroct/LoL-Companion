@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { loadTs, fixture } from "./helpers/load.mjs";
 import { dataDragonStub, itemId, champKey } from "./helpers/stubs.mjs";
-import { SDK, deferred, logs, settle } from "./helpers/actions.mjs";
+import { SDK, deferred, logs, picturesOf, settle, surface } from "./helpers/actions.mjs";
 
 // The whole action, polled on simulated games: what the dial really shows.
 const items = fixture("items.json").items;
@@ -16,12 +16,12 @@ const { laneMemory } = globalThis.__myLane = await loadTs("src/services/my-lane.
 const { BestItem } = await loadTs("src/actions/best-item.ts", {
   "my-lane": "export const { decideLane, laneMemory, toLane, LaneLog } = globalThis.__myLane;", // the same memory as the test
   "@elgato/streamdeck": SDK,
-  "data-dragon": dataDragonStub().replace("isReady:", `getDefensiveBootsId: (t) => t === "ad" ? ${STEELCAPS} : ${itemId("Mercury's Treads")}, getItemComponents: () => [], isReady:`),
+  "data-dragon": dataDragonStub().replace("getItem: (id) => items[String(id)],", "getItem: (id) => globalThis.__parts?.[id] ?? items[String(id)],").replace("isReady:", `getDefensiveBootsId: (t) => t === "ad" ? ${STEELCAPS} : ${itemId("Mercury's Treads")}, getItemComponents: () => [], isReady:`),
   "game-client": "export const gameClient = { getAllData: async () => globalThis.__game, findMe: (d) => d.allPlayers[0] };",
   "game-mode": "export const gameMode = { isARAM: () => globalThis.__mode === 'ARAM', isArena: () => globalThis.__mode === 'CHERRY' };",
   "item-builds": `export class ItemBuilds { static toAlias(n) { return n.toLowerCase(); } }
 export const itemBuilds = { getBuild: async (...a) => { globalThis.__asked = a; return globalThis.__byLane?.[a[1]] ?? globalThis.__build; } };`,
-  "lol-icons": "export const getItemIcon = async () => null; export const prefetchItemIcons = () => {};",
+  "lol-icons": "export const getItemIcon = async (id) => `icon:${id}`; export const prefetchItemIcons = () => {};",
   prefs: "export const flagPref = (k) => (globalThis.__flags ?? {})[k] ?? true; export const getPref = async () => globalThis.__role;",
   "champion-stats": `export const championStats = { getLaneShares: async () => globalThis.__shares ?? new Map(), getAramLane: async () => null }; export const getDamageType = () => "mixed";`,
 });
@@ -172,4 +172,28 @@ test("a build still loading for the previous lane is not taken for the new one",
   assert.equal(now.lane, "bottom");
   assert.deepEqual(action.getState("d").currentBuild.fullBuild, FIXED);
   assert.notEqual((await onLane("BOTTOM", { action })).shown.item_name, "Rabadon's Deathcap");
+});
+
+test("the key says what to do now: buy, buy a part, or how much is missing", async () => {
+  const key = async (o) => {
+    const k = surface("key", "k");
+    await show(o);
+    globalThis.__actions = [k];
+    await new BestItem().updateAll();
+    return [k.shown.text, picturesOf(k.shown.image)];
+  };
+  const full = cost(firstId);
+  assert.deepEqual(await key({ mine: [DORAN], gold: full }), [`BUY NOW\n${(Math.floor(full / 100) / 10).toFixed(1)}k`, [`icon:${firstId}`]]);
+  // The recorded items have no recipe: give this one a 1300 gold part
+  globalThis.__parts = {
+    [firstId]: { ...items[firstId], from: ["900001"], gold: { ...items[firstId].gold, base: full - 1300 } },
+    900001: { name: "Part", tags: [], gold: { total: 1300, base: 1300, purchasable: true } },
+  };
+  assert.deepEqual(await key({ mine: [DORAN], gold: 1350 }), ["BUY NOW\n1.3k", ["icon:900001"]], "the part to buy, with its own picture");
+  assert.match((await key({ mine: [DORAN], gold: 1200 }))[0], /^NEED\n/);
+  globalThis.__parts = undefined;
+  assert.match((await key({ mine: [DORAN], gold: 10 }))[0], /^NEED\n\d\.\dk$/);
+  assert.match((await key({ mine: [DORAN], gold: full, thin: true }))[0], /^LOW DATA\n/);
+  assert.deepEqual(await key({}), [`START\n${cost(DORAN)}g`, [`icon:${DORAN}`]]);
+  assert.match((await key({ mine: FIXED }))[0], /^BUILD\nDONE\n/);
 });

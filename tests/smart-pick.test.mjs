@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { loadTs, ROOT } from "./helpers/load.mjs";
 import { champKey, dataDragonStub } from "./helpers/stubs.mjs";
-import { CLIENT_STUBS, SHARES, client, deferred, draft, logs, reset, setGlobal, settle, surface } from "./helpers/actions.mjs";
+import { CLIENT_STUBS, SHARES, client, deferred, draft, logs, reset, setGlobal, settle, picturesOf, surface } from "./helpers/actions.mjs";
 
 // The whole action, polled on simulated drafts: what the key and the dial really show.
 const { SmartPick } = await loadTs("src/actions/smart-pick.ts", {
@@ -60,8 +60,8 @@ test("the role given by the client beats the role of the settings", async () => 
   await appear({ role: "middle" });
   await poll(draft({ position: "bottom" }));
   assert.deepEqual([...new Set(stats.asked)], ["bottom"]);
-  assert.match(key.shown.title, /Jinx\nBOT /);
-  assert.equal(key.shown.image, "icon:jinx");
+  assert.match(key.shown.text, /%\nJinx$/);
+  assert.deepEqual(picturesOf(key.shown.image), ["icon:jinx"]);
   assert.match(dial.shown.title, /^Blind · BOT/);
   assert.match(dial.shown.champ1_name, /Jinx/);
 });
@@ -81,7 +81,6 @@ test("the settings are used when the client gives no role, and a change is follo
   setGlobal({ smartPickRole: "jungle" });
   await poll();
   assert.match(dial.shown.title, /· JGL/);
-  assert.match(key.shown.title, /\nJGL /);
 });
 
 test("the role shown by the inspector is the role used", async () => {
@@ -110,7 +109,7 @@ test("a role swap during the draft is followed", async () => {
   await appear();
   await poll(draft({ position: "bottom" }));
   await poll(draft({ position: "middle" }));
-  assert.match(key.shown.title, /Ahri\nMID /);
+  assert.match(key.shown.text, /%\nAhri$/);
   assert.match(dial.shown.title, /· MID/);
   assert.match(dial.shown.champ1_name, /Ahri/);
 });
@@ -125,16 +124,16 @@ test("no role at all: say so, never top lane picks", async () => {
   await appear();
   await poll(draft());
   assert.deepEqual(stats.asked, []);
-  assert.match(key.shown.title, /Set role/);
+  assert.match(key.shown.text, /Set role/);
   assert.equal(key.shown.image, "");
   assert.match(dial.all(), /Set role/);
   await poll(draft({ position: "bottom" }));
-  assert.match(key.shown.title, /Jinx\nBOT /, "and it recovers");
+  assert.match(key.shown.text, /%\nJinx$/, "and it recovers");
   await poll(draft());
-  assert.match(key.shown.title, /Set role/);
+  assert.match(key.shown.text, /Set role/);
   assert.equal(key.shown.image, "", "no champion left behind");
   await poll(draft({ position: "bottom" }));
-  assert.match(key.shown.title, /Jinx\nBOT /, "the same draft again is drawn again");
+  assert.match(key.shown.text, /%\nJinx$/, "the same draft again is drawn again");
 });
 
 test("no role but a champion hovered: the lane it is really played in", async () => {
@@ -151,12 +150,12 @@ test("bans use the assigned lane, name it, and need a role too", async () => {
   assert.deepEqual([...new Set(stats.asked)], ["ban jinx bottom"]);
   assert.match(dial.shown.title, /BAN BOT/);
   assert.match(dial.shown.title, /for Jinx$/);
-  assert.equal(key.shown.title, "FOR Jinx\nZed\n47%·2.3%");
+  assert.equal(key.shown.text, "BAN\nZed");
   stats.asked.length = 0;
   await appear({ role: "auto" });
   await poll(draft({ intent: "Lux", ban: true }));
   assert.deepEqual(stats.asked, []);
-  assert.match(key.shown.title, /Set role/);
+  assert.match(key.shown.text, /Set role/);
 });
 
 test("bans: hovering again after leaving the champion shows the bans again", async () => {
@@ -164,10 +163,10 @@ test("bans: hovering again after leaving the champion shows the bans again", asy
   const hover = draft({ position: "bottom", intent: "Jinx", ban: true });
   await poll(hover);
   await poll(draft({ position: "bottom", ban: true }));
-  assert.doesNotMatch(key.shown.title + dial.all(), /Jinx/);
+  assert.doesNotMatch(key.shown.text + dial.all(), /Jinx/);
   assert.equal(key.shown.image, "");
   await poll(hover);
-  assert.match(key.shown.title, /Zed/);
+  assert.match(key.shown.text, /Zed/);
 });
 
 test("a late answer for the old lane never replaces the new one", async () => {
@@ -178,11 +177,11 @@ test("a late answer for the old lane never replaces the new one", async () => {
   const old = poll(draft({ position: "middle" }));
   await settle();
   await poll(draft({ position: "bottom" }));
-  assert.match(key.shown.title, /Jinx/);
+  assert.match(key.shown.text, /Jinx/);
   slow.resolve(LANE_PICKS.middle.map(pick));
   await old;
   await settle();
-  assert.match(key.shown.title, /Jinx\nBOT /);
+  assert.match(key.shown.text, /%\nJinx$/);
   assert.match(dial.shown.title, /· BOT/);
   assert.match(dial.shown.champ1_name, /Jinx/);
 });
@@ -209,7 +208,7 @@ test("a late answer after the draft, or a late ban, draws nothing", async () => 
   await poll(draft({ position: "bottom" }));
   lateBan.resolve([{ alias: "zed", name: "Zed", winRateVs: 47, share: 2.3, impact: 0.1 }]);
   await ban;
-  assert.match(key.shown.title, /Jinx/);
+  assert.match(key.shown.text, /Jinx/);
   assert.doesNotMatch(dial.all(), /Zed/);
 
   const emptyBan = deferred();
@@ -219,7 +218,7 @@ test("a late answer after the draft, or a late ban, draws nothing", async () => 
   await poll(draft({ position: "bottom" }));
   emptyBan.resolve([]);
   await none;
-  assert.match(key.shown.title, /Jinx/, "no late No data either");
+  assert.match(key.shown.text, /Jinx/, "no late No data either");
 });
 
 test("a poll started before the role swap and finishing after it changes nothing", async () => {
@@ -232,7 +231,7 @@ test("a poll started before the role swap and finishing after it changes nothing
   await poll(draft({ position: "bottom" }));
   slow.resolve(SHARES);
   await old;
-  assert.match(key.shown.title, /Jinx\nBOT /);
+  assert.match(key.shown.text, /%\nJinx$/);
   assert.match(dial.shown.title, /· BOT/);
 });
 
@@ -244,7 +243,7 @@ test("while the new lane loads nothing of the old one stays, even when rotating"
   const next = poll(draft({ position: "bottom" }));
   await settle();
   assert.equal(key.shown.image, "");
-  assert.match(key.shown.title, /BOT\nSearching/);
+  assert.match(key.shown.text, /BOT\nSearching/);
   // The first key waits for the data: the dial is still on its way, and must not redraw mid picks either
   slow.resolve(SHARES);
   const picks = deferred();
@@ -272,7 +271,7 @@ test("one download at a time for the same draft", async () => {
   assert.equal(stats.asked.length, 1);
   slow.resolve(LANE_PICKS.bottom.map(pick));
   await first;
-  assert.match(key.shown.title, /Jinx/);
+  assert.match(key.shown.text, /Jinx/);
 });
 
 test("no data the first time is tried again, not kept for the whole draft", async (t) => {
@@ -280,12 +279,12 @@ test("no data the first time is tried again, not kept for the whole draft", asyn
   const good = stats.picks;
   stats.picks = async () => [];
   await poll(draft({ position: "bottom" }));
-  assert.match(key.shown.title, /No data/);
+  assert.match(key.shown.text, /No data/);
   stats.picks = good;
   const now = Date.now();
   t.mock.method(Date, "now", () => now + 20_000);
   await poll();
-  assert.match(key.shown.title, /Jinx/);
+  assert.match(key.shown.text, /Jinx/);
 });
 
 test("the picks are ranked again when the lanes of the champions arrive", async () => {
@@ -302,9 +301,9 @@ test("a champion taken meanwhile leaves the suggestions", async () => {
   await appear();
   stats.picks = async () => ["Lux", "Jinx", "Ashe", "Caitlyn"].map(pick);
   await poll(draft({ position: "bottom" }));
-  assert.match(key.shown.title, /Lux/);
+  assert.match(key.shown.text, /Lux/);
   await poll(draft({ position: "bottom", enemies: [["Lux", ""]] })); // lane not clear: not part of the score
-  assert.match(key.shown.title, /Jinx/);
+  assert.match(key.shown.text, /Jinx/);
 });
 
 test("nothing is asked before Data Dragon is loaded; Arena has no lanes", async () => {
@@ -312,13 +311,13 @@ test("nothing is asked before Data Dragon is loaded; Arena has no lanes", async 
   globalThis.__ready = false;
   await poll(draft({ position: "bottom" }));
   assert.deepEqual(stats.asked, []);
-  assert.match(key.shown.title, /Loading/);
+  assert.match(key.shown.text, /Loading/);
   globalThis.__ready = true;
   await poll();
-  assert.match(key.shown.title, /Jinx/);
+  assert.match(key.shown.text, /Jinx/);
   client.mode = "CHERRY";
   await poll();
-  assert.match(key.shown.title, /N\/A/);
+  assert.match(key.shown.text, /N\/A/);
 });
 
 test("a lost connection during the draft does not freeze the key on Offline", async () => {
@@ -326,10 +325,10 @@ test("a lost connection during the draft does not freeze the key on Offline", as
   await poll(draft({ position: "bottom" }));
   client.connected = false;
   await poll();
-  assert.match(key.shown.title, /Offline/);
+  assert.match(key.shown.text, /Offline/);
   client.connected = true;
   await poll();
-  assert.match(key.shown.title, /Jinx/);
+  assert.match(key.shown.text, /Jinx/);
 });
 
 test("the next draft starts clean", async () => {
@@ -342,7 +341,7 @@ test("the next draft starts clean", async () => {
   assert.doesNotMatch(dial.all(), /Ahri|Syndra/);
   client.phase = "ChampSelect";
   await poll(draft({ position: "bottom" }));
-  assert.match(key.shown.title, /Jinx\nBOT /);
+  assert.match(key.shown.text, /%\nJinx$/);
 });
 
 test("the log says once which lane is used and why, without names", async () => {
@@ -365,7 +364,7 @@ test("your champions come first, then one other that scores better, marked TRY",
   await appear();
   stats.picks = async () => MIXED;
   await poll(draft({ position: "bottom" }));
-  assert.match(key.shown.title, /★Jinx/);
+  assert.match(key.shown.text, /PICK \d+%\nJinx/);
   assert.deepEqual(shown(), ["★Jinx", "★Ashe", "Kog'Maw"]);
   assert.match(dial.shown.champ3_wr, /^TRY 55%$/);
   assert.match(dial.shown.title, /Yours/);
@@ -389,7 +388,7 @@ test("one of yours with too few games against this opponent is still proposed", 
   stats.shares = async () => new Map([...SHARES, [champKey("Caitlyn"), { bottom: 1 }]]);
   stats.picks = async (lane, enemies) => (enemies ? [scored("Twitch", 54), scored("Ziggs", 53), scored("Kog'Maw", 51)] : MIXED);
   await poll(draft({ position: "bottom", enemies: [["Caitlyn", "bottom"]] }));
-  assert.match(key.shown.title, /★Jinx/);
+  assert.match(key.shown.text, /PICK \d+%\nJinx/);
   setGlobal({ smartPickMode: "counter" });
   await poll();
   assert.deepEqual(shown(), ["Twitch", "Ziggs", "Kog'Maw"], "a lane win rate is no matchup");
@@ -403,19 +402,19 @@ test("the ranking chosen by a hold is kept for the next draft and for every key"
   assert.deepEqual(shown(), ["Kog'Maw", "Twitch", "★Jinx"]);
   assert.equal(globalThis.__sd.store.smartPickMode, "mix");
   await poll();
-  assert.match(key.shown.title, /Kog'Maw/, "the key follows");
+  assert.match(key.shown.text, /Kog'Maw/, "the key follows");
   client.phase = "Lobby";
   await poll();
   client.phase = "ChampSelect";
   await poll(draft({ position: "bottom" }));
-  assert.match(key.shown.title, /Kog'Maw/);
+  assert.match(key.shown.text, /Kog'Maw/);
 });
 
 test("a hard matchup is said on the key and the dial, with the measured chances", async () => {
   await appear();
   stats.picks = async () => [{ ...scored("Jinx", 49.6, true, 47), personal: 2.6, games: 3000 }];
   await poll(draft({ position: "bottom" }));
-  assert.match(key.shown.title, /^RISKY\n★Jinx\nBOT 47%$/);
+  assert.match(key.shown.text, /^RISKY 47%\nJinx$/);
   assert.equal(dial.shown.champ1_wr, "RISKY 47%");
 });
 
@@ -423,8 +422,19 @@ test("the bonus for knowing a champion is never shown as a chance to win", async
   await appear();
   stats.picks = async () => [{ ...scored("Jinx", 55.4, true, 52.4), personal: 3 }, { ...scored("Ashe", 51.2, true, 48.6), personal: 2.6 }];
   await poll(draft({ position: "bottom" }));
-  assert.equal(key.shown.title, "★Jinx\nBOT 52%");
+  assert.equal(key.shown.text, "PICK 52%\nJinx");
   assert.deepEqual([dial.shown.champ1_wr, dial.shown.champ2_wr], ["52%", "49%"]);
+});
+
+test("a key says try for a champion that is not yours, and warns when yours loses here", async () => {
+  await appear();
+  stats.picks = async () => [scored("Twitch", 57)];
+  await poll(draft({ position: "bottom" }));
+  assert.equal(key.shown.text, "TRY 57%\nTwitch");
+  stats.picks = async () => [scored("Jinx", 50, true, 48)];
+  await poll(draft({ position: "bottom", enemies: [["Caitlyn", ""]] }));
+  assert.equal(key.shown.text, "PICK 48%\nJinx");
+  assert.match(Buffer.from(key.shown.image.split(",")[1], "base64").toString(), /stroke="#FF9F2E"/, "orange, not green");
 });
 
 test("Counter shows the matchup alone, without the team part", async () => {
@@ -432,7 +442,7 @@ test("Counter shows the matchup alone, without the team part", async () => {
   setGlobal({ smartPickMode: "counter" });
   stats.picks = async () => [{ ...pick("Twitch"), score: 56, counter: 52, synergy: 4 }];
   await poll(draft({ position: "bottom" }));
-  assert.match(key.shown.title, /52%$/);
+  assert.equal(key.shown.text, "PICK 52%\nTwitch");
 });
 
 // ── Bans before and after a champion is declared ──
@@ -452,13 +462,13 @@ test("no champion declared: bans for the ones I play, then for the one I declare
   const none = draft({ position: "bottom", ban: true });
   await poll(none);
   assert.deepEqual([...new Set(bansAsked())], ["pool ashe,jinx,caitlyn"], "most played first");
-  assert.equal(key.shown.title, "MY POOL\nDraven\n47%·5.0%");
+  assert.equal(key.shown.text, "BAN\nDraven");
   assert.match(dial.shown.title, /BAN BOT · your champions/);
   assert.doesNotMatch(dial.all(), /Jinx/, "never one of mine");
   await poll(draft({ position: "bottom", intent: "Jinx", ban: true }));
-  assert.match(key.shown.title, /^FOR Jinx\nZed/);
+  assert.match(key.shown.text, /^BAN\nZed/);
   await poll(none);
-  assert.match(key.shown.title, /^MY POOL\nDraven/);
+  assert.match(key.shown.text, /^BAN\nDraven/);
 });
 
 test("none of mine in the lane: the lane's strongest, without a personal win rate", async () => {
@@ -466,7 +476,7 @@ test("none of mine in the lane: the lane's strongest, without a personal win rat
   stats.bonus = new Map();
   await appear();
   await poll(draft({ position: "bottom", ban: true }));
-  assert.equal(key.shown.title, "BAN BOT\nNilah\n5.0% seen");
+  assert.equal(key.shown.text, "BAN\nNilah");
   assert.match(dial.shown.title, /lane threats/);
 });
 
@@ -475,7 +485,7 @@ test("a declared champion without data keeps the bans of my pool", async () => {
   stats.bans = async () => [];
   await appear();
   await poll(draft({ position: "bottom", intent: "Zac", ban: true }));
-  assert.match(key.shown.title, /^MY POOL\nDraven/);
+  assert.match(key.shown.text, /^BAN\nDraven/);
 });
 
 test("never the champion a teammate declared or is banning, nor one already gone", async () => {
@@ -484,10 +494,10 @@ test("never the champion a teammate declared or is banning, nor one already gone
   const session = draft({ position: "bottom", ban: true, allies: [["", "middle"], ["", "top"]] });
   session.myTeam[1].championPickIntent = Number(champKey("Draven"));
   await poll(session);
-  assert.match(key.shown.title, /Twitch/);
+  assert.match(key.shown.text, /Twitch/);
   session.actions[0].push({ actorCellId: 2, type: "ban", isInProgress: true, completed: false, championId: Number(champKey("Twitch")) });
   await poll(structuredClone(session));
-  assert.match(key.shown.title, /Zed/);
+  assert.match(key.shown.text, /Zed/);
   session.actions[0].push({ actorCellId: 7, type: "ban", isInProgress: false, completed: true, championId: Number(champKey("Ashe")) });
   await poll(structuredClone(session));
   assert.equal(bansAsked().at(-1), "pool jinx,caitlyn", "a banned champion of mine no longer counts");

@@ -9,6 +9,7 @@ import {
 } from "@elgato/streamdeck";
 import streamDeck from "@elgato/streamdeck";
 import { lcuConnector } from "../services/lcu-connector";
+import { showKey, showText, textKey } from "../services/key-image";
 import { playerProfile } from "../services/player-profile";
 import { laneRecords } from "../services/lane-records";
 import { numPref } from "../services/prefs";
@@ -48,7 +49,7 @@ export class CoachInsights extends SingletonAction {
 				page_text: "",
 			});
 		}
-		return ev.action.setTitle("Coach\nLoading...");
+		return showText(ev.action, "Coach\nLoading...");
 	}
 
 	override onWillDisappear(ev: WillDisappearEvent): void | Promise<void> {
@@ -127,7 +128,7 @@ export class CoachInsights extends SingletonAction {
 				if (a.isDial()) {
 					await a.setFeedback({ title: "COACH", insight_label: "", insight_value: "Offline", insight_detail: "", page_text: "" });
 				} else {
-					await a.setImage(""); await a.setTitle("Coach\nOffline");
+					await showText(a, "Coach\nOffline");
 				}
 			}
 			return;
@@ -141,7 +142,7 @@ export class CoachInsights extends SingletonAction {
 				if (a.isDial()) {
 					await a.setFeedback({ title: "COACH", insight_label: "", insight_value: "Analyzing...", insight_detail: "Play more SR games", page_text: "" });
 				} else {
-					await a.setImage(""); await a.setTitle("Coach\n...");
+					await showText(a, "Coach\n...");
 				}
 			}
 			return;
@@ -163,8 +164,7 @@ export class CoachInsights extends SingletonAction {
 					page_text: `${idx + 1}/${insights.length}`,
 				});
 			} else {
-				await a.setImage("");
-				await a.setTitle(ins.key ?? `${ins.label}\n${ins.value.replace(" · ", "\n")}`);
+				await showKey(a, textKey({ ...ins.key, color: ins.color }));
 			}
 		}
 	}

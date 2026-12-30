@@ -30,8 +30,8 @@ export interface CoachInsight {
 	detail: string;
 	/** Display color (#hex) */
 	color: string;
-	/** Text for a key, when label and value are not the right summary */
-	key?: string;
+	/** The same in three short lines, for a key */
+	key: { head: string; main: string; sub: string };
 }
 
 /** Games needed on each side of a comparison. */
@@ -86,12 +86,12 @@ export function coachInsights(played: PlayedGame[], nameOf: (champion: number) =
 
 	// ── Facts: neutral colours, no conclusion ──
 	const last = count(games.slice(-10));
-	out.push({ label: "FORM", value: `${last.wins}W ${last.games - last.wins}L`, detail: `last ${last.games} · ${rate(count(games))} over ${games.length}`, color: GRAY });
+	out.push({ label: "FORM", value: `${last.wins}W ${last.games - last.wins}L`, detail: `last ${last.games} · ${rate(count(games))} over ${games.length}`, key: { head: "FORM", main: `${last.wins}W ${last.games - last.wins}L`, sub: `last ${last.games}` }, color: GRAY });
 
 	const byChampion = new Map<number, PlayedGame[]>();
 	for (const g of games) byChampion.set(g.champion, [...(byChampion.get(g.champion) ?? []), g]);
 	const [main, onMain] = [...byChampion].sort((a, b) => b[1].length - a[1].length)[0];
-	out.push({ label: "MOST PLAYED", value: `${nameOf(main)} ${count(onMain).wins}W ${onMain.length - count(onMain).wins}L`, detail: `${onMain.length} of ${games.length} games`, color: GRAY });
+	out.push({ label: "MOST PLAYED", value: `${nameOf(main)} ${count(onMain).wins}W ${onMain.length - count(onMain).wins}L`, detail: `${onMain.length} of ${games.length} games`, key: { head: "MOST USED", main: nameOf(main), sub: `${count(onMain).wins}W ${onMain.length - count(onMain).wins}L` }, color: GRAY });
 
 	// ── Comparisons ──
 	const tests: { a: Record; b: Record; tell: (better: boolean) => CoachInsight }[] = [];
@@ -106,6 +106,7 @@ export function coachInsights(played: PlayedGame[], nameOf: (champion: number) =
 			label: better ? "STRONG ON" : "WEAKER ON",
 			value: `${nameOf(champion)} ${rate(x)}`,
 			detail: `${x.games} games · others ${rate(y)}`,
+			key: { head: better ? "STRONG ON" : "WEAKER ON", main: nameOf(champion), sub: `${rate(x)} · ${x.games}g` },
 			color: better ? GREEN : RED,
 		}));
 	}
@@ -115,6 +116,7 @@ export function coachInsights(played: PlayedGame[], nameOf: (champion: number) =
 		label: "AFTER A LOSS",
 		value: `${rate(x)} WR`,
 		detail: better ? `after a win ${rate(y)}` : `after a win ${rate(y)} · pause`,
+		key: { head: "AFTER LOSS", main: rate(x), sub: `else ${rate(y)}` },
 		color: better ? GREEN : RED,
 	}));
 
@@ -122,6 +124,7 @@ export function coachInsights(played: PlayedGame[], nameOf: (champion: number) =
 		label: "GAME LENGTH",
 		value: `<28m ${rate(x)} · 32m+ ${rate(y)}`,
 		detail: better ? "Your short games go better" : "Your long games go better",
+		key: { head: "BETTER IN", main: better ? "SHORT" : "LONG", sub: `${rate(better ? x : y)} vs ${rate(better ? y : x)}` },
 		color: YELLOW,
 	}));
 
@@ -137,6 +140,7 @@ export function coachInsights(played: PlayedGame[], nameOf: (champion: number) =
 			label: "PATTERNS",
 			value: tests.length > 0 ? "None clear" : "Too early",
 			detail: tests.length > 0 ? `${games.length} games checked` : `${games.length} games so far`,
+			key: { head: "PATTERNS", main: tests.length > 0 ? "None clear" : "Too early", sub: `${games.length} games` },
 			color: GRAY,
 		});
 	}
@@ -164,7 +168,8 @@ export const brake = (losses: number): CoachInsight => ({
 	label: "TAKE A BREAK",
 	value: `${losses} losses in a row`,
 	detail: "Or play a normal game",
-	color: RED,
+	key: { head: "TAKE A", main: "BREAK", sub: `${losses} losses` },
+	color: "#FF9F2E",
 });
 
 /** Add the games the client lists to those already kept, newest last. The client only lists about 60. */

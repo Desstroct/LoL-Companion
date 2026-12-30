@@ -6,6 +6,7 @@ import {
 } from "@elgato/streamdeck";
 import streamDeck from "@elgato/streamdeck";
 import { gameClient } from "../services/game-client";
+import { KEY, photoKey, showKey, showText } from "../services/key-image";
 import { getChampionIconByName } from "../services/lol-icons";
 import { numPref } from "../services/prefs";
 import { formatGold } from "../services/gold";
@@ -35,7 +36,7 @@ export class KdaTracker extends SingletonAction {
 				ratio_text: "Waiting...",
 			});
 		}
-		return ev.action.setTitle("KDA\nWaiting...");
+		return showText(ev.action, "KDA\nWaiting...");
 	}
 
 	override onWillDisappear(_ev: WillDisappearEvent): void | Promise<void> {
@@ -70,8 +71,7 @@ export class KdaTracker extends SingletonAction {
 						ratio_text: "",
 					});
 				} else {
-					await a.setImage("");
-					await a.setTitle("KDA\nNo game");
+					await showText(a, "KDA\nNo game");
 				}
 			}
 			return;
@@ -84,7 +84,7 @@ export class KdaTracker extends SingletonAction {
 				if (a.isDial()) {
 					await a.setFeedback({ kda_line: "???", cs_line: "", gold_text: "", kda_bar: { value: 0 }, ratio_text: "" });
 				} else {
-					await a.setTitle("KDA\n?");
+					await showText(a, "KDA\n?");
 				}
 			}
 			return;
@@ -144,8 +144,8 @@ export class KdaTracker extends SingletonAction {
 					ratio_text: kdaRatio,
 				});
 			} else {
-				if (champIcon) await a.setImage(champIcon);
-				await a.setTitle(`${kdaLine}\n${kdaRatio}\n${kp}%KP`);
+				const color = csColor === "#2ECC71" ? KEY.good : csColor === "#E74C3C" ? KEY.bad : KEY.quiet;
+				await showKey(a, photoKey({ art: [champIcon], head: `${creepScore} CS`, main: kdaLine, color }));
 			}
 		}
 	}

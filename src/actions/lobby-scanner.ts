@@ -12,6 +12,7 @@ import {
 } from "@elgato/streamdeck";
 import streamDeck from "@elgato/streamdeck";
 import { lcuConnector } from "../services/lcu-connector";
+import { KEY, photoKey, showKey, showText } from "../services/key-image";
 import { lcuApi } from "../services/lcu-api";
 import { summarizeForm, formatForm, formColor } from "../services/match-form";
 import { dataDragon } from "../services/data-dragon";
@@ -95,7 +96,7 @@ export class LobbyScannerAction extends SingletonAction<LobbyScannerSettings> {
 				wr_bar: { value: 0 },
 			});
 		}
-		return ev.action.setTitle(`${team}\n${label}`);
+		return showText(ev.action, `${team}\n${label}`);
 	}
 
 	override onWillDisappear(ev: WillDisappearEvent<LobbyScannerSettings>): void | Promise<void> {
@@ -153,7 +154,7 @@ export class LobbyScannerAction extends SingletonAction<LobbyScannerSettings> {
 				if (a.isDial()) {
 					await a.setFeedback({ champ_icon: "", title: "Lobby Scan", champion: "Offline", rank: "", wr_text: "", wr_bar: { value: 0 } });
 				} else {
-					await a.setImage(""); await a.setTitle("Lobby\nOffline");
+					await showText(a, "Lobby\nOffline");
 				}
 			}
 			return;
@@ -181,8 +182,7 @@ export class LobbyScannerAction extends SingletonAction<LobbyScannerSettings> {
 					const slot = settings.slot ?? 1;
 					const team = slot <= 5 ? "Ally" : "Enemy";
 					const label = slotLabel(slot);
-					await a.setImage("");
-					await a.setTitle(`${team}\n${label}`);
+					await showText(a, `${team}\n${label}`);
 				}
 			}
 			return;
@@ -299,8 +299,7 @@ export class LobbyScannerAction extends SingletonAction<LobbyScannerSettings> {
 						wr_bar: { value: 0 },
 					});
 				} else {
-					await a.setImage("");
-					await a.setTitle(`${teamLabel}\n${slotLabel}`);
+					await showText(a, `${teamLabel}\n${slotLabel}`);
 				}
 				continue;
 			}
@@ -330,6 +329,9 @@ export class LobbyScannerAction extends SingletonAction<LobbyScannerSettings> {
 			let wrPct = 0;
 			let totalGames = 0;
 			let isPrevSeason = false;
+			// On a key the rank stands alone; where it comes from goes above it
+			let keyRank = "";
+			let rankFrom = "";
 			if (player.puuid && player.puuid !== "") {
 				const ranked = rankedMap.get(player.puuid) ?? null;
 				const solo = ranked?.queueMap?.RANKED_SOLO_5x5;
@@ -341,12 +343,15 @@ export class LobbyScannerAction extends SingletonAction<LobbyScannerSettings> {
 						? Math.round((solo.wins / totalGames) * 100)
 						: 0;
 					rankStr = `${tier} ${div}`;
+					keyRank = rankStr;
 				}
 				// Fallback: show previous season rank for unranked players
 				if (!rankStr && solo?.previousSeasonHighestTier) {
 					const prevTier = solo.previousSeasonHighestTier.charAt(0) + solo.previousSeasonHighestTier.slice(1).toLowerCase();
 					const prevDiv = solo.previousSeasonHighestDivision ?? "";
 					rankStr = `Prev ${prevTier} ${prevDiv}`;
+					keyRank = `${prevTier} ${prevDiv}`;
+					rankFrom = "LAST RANK";
 					isPrevSeason = true;
 				}
 				// Fallback: check Flex queue
@@ -360,6 +365,8 @@ export class LobbyScannerAction extends SingletonAction<LobbyScannerSettings> {
 							? Math.round((flex.wins / totalGames) * 100)
 							: 0;
 						rankStr = `Flex ${tier} ${div}`;
+						keyRank = `${tier} ${div}`;
+						rankFrom = `FLEX ${wrPct}%`;
 					}
 				}
 			}
@@ -402,12 +409,9 @@ export class LobbyScannerAction extends SingletonAction<LobbyScannerSettings> {
 					wr_bar: { value: wrPct || 50, bar_fill_c: barColor },
 				});
 			} else {
-				if (champIcon) await a.setImage(champIcon);
-				const masteryLine = champMastery ? ` ${formatMastery(champMastery.championPoints)}` : "";
-				const title = rankStr
-					? `${champName}\n${rankStr}${isPrevSeason ? "" : ` ${wrPct}%`}${masteryLine}\n${totalGames > 0 && !isPrevSeason ? `${totalGames}g` : ""}`
-					: `${pos}\n${champName}${masteryLine}`;
-				await a.setTitle(title);
+				// Master and above have no division
+				const main = keyRank ? keyRank.replace(/^(Master|Grandmaster|Challenger) .*/, "$1").trim() : champName;
+				await showKey(a, photoKey({ art: [champIcon], head: !keyRank ? pos : rankFrom || `${wrPct}% · ${totalGames}g`, main, color: KEY.quiet }));
 			}
 		}
 	}

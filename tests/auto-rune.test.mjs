@@ -37,7 +37,7 @@ test("the assigned role wins over the settings, for the display and for what is 
   await poll(ar, draft({ position: "bottom", champion: "Jinx", locked: true }));
   assert.deepEqual(asked, ["jinx bottom"]);
   assert.deepEqual(client.applied, [KEYSTONES.bottom]);
-  assert.match(key.shown.title, /BOT/);
+  assert.equal(key.shown.text, "✓ APPLIED\nbottom");
 });
 
 test("a role swap reloads and applies the runes of the new lane", async () => {
@@ -47,7 +47,7 @@ test("a role swap reloads and applies the runes of the new lane", async () => {
   await poll(ar, draft({ position: "middle", champion: "Lux", locked: true }));
   assert.deepEqual(asked, ["lux support", "lux middle"]);
   assert.deepEqual(client.applied, [KEYSTONES.support, KEYSTONES.middle]);
-  assert.match(key.shown.title, /MID/);
+  assert.equal(key.shown.text, "✓ APPLIED\nmiddle");
 });
 
 test("no role from the client: settings, else the champion's own lane, else nothing", async () => {
@@ -64,7 +64,7 @@ test("no role from the client: settings, else the champion's own lane, else noth
   const auto = surface("key", "k", { autoApply: true });
   await poll(start(auto), draft({ champion: "Lux", locked: true }));
   assert.deepEqual([asked, client.applied], [[], []]);
-  assert.match(auto.shown.title, /Lux\nSet role/);
+  assert.match(auto.shown.text, /Lux\nSet role/);
 });
 
 test("the settings lane is not applied by itself when nothing confirms it, a tap does", async () => {
@@ -75,7 +75,7 @@ test("the settings lane is not applied by itself when nothing confirms it, a tap
   await poll(ar, session);
   await poll(ar, session);
   assert.deepEqual(client.applied, []);
-  assert.match(key.shown.title, /Tap · MID/);
+  assert.match(key.shown.text, /TAP · MID/);
   ar.onKeyDown({ action: key, payload: { settings: key.settings } });
   await ar.onKeyUp({ action: key, payload: { settings: key.settings } });
   assert.deepEqual(client.applied, [KEYSTONES.middle]);
@@ -88,8 +88,8 @@ test("several keys, one role each: all shown, only the lane of this game applied
   const session = draft({ position: "utility", champion: "Lux", locked: true });
   await poll(ar, session);
   await poll(ar, session);
-  assert.match(mid.shown.title, /Tap · MID/);
-  assert.match(sup.shown.title, /Auto · SUP/);
+  assert.match(mid.shown.text, /TAP · MID/);
+  assert.match(sup.shown.text, /^✓ (APPLIED|RUNES)\nsupport$/);
   assert.deepEqual(client.applied, [KEYSTONES.support]);
 });
 
@@ -105,7 +105,7 @@ test("late runes of another champion or lane are neither shown nor applied", asy
   slow.resolve(page("middle"));
   await old;
   await poll(ar);
-  assert.match(key.shown.title, /Jinx/);
+  assert.match(key.shown.text, /^✓ \w+\nbottom$/);
   assert.deepEqual(client.applied, [KEYSTONES.bottom]);
   assert.equal(ar.getState("k").lastRunes[0].keystoneName, "bottom");
 });
@@ -118,7 +118,7 @@ test("no runes for a champion: tried again after a pause, not at every poll", as
   await poll(ar, session);
   await poll(ar, session);
   assert.equal(asked.length, 1);
-  assert.match(key.shown.title, /No data/);
+  assert.match(key.shown.text, /No data/);
   const now = Date.now();
   t.mock.method(Date, "now", () => now + 31_000);
   await poll(ar, session);
@@ -133,7 +133,7 @@ test("ARAM: a lane stands in only when it is known", async () => {
   globalThis.__aram = null;
   await poll(start(key), draft({ champion: "Jinx" }));
   assert.equal(asked.length, 1);
-  assert.match(key.shown.title, /No data/);
+  assert.match(key.shown.text, /No data/);
 });
 
 test("Skill Order follows the same rules", async () => {
@@ -148,8 +148,23 @@ test("Skill Order follows the same rules", async () => {
   key.settings.role = "auto";
   await poll(so, draft({ champion: "Lux" }));
   assert.equal(globalThis.__skills.length, 3);
-  assert.match(key.shown.title, /Lux\nSet role/);
+  assert.match(key.shown.text, /Lux\nSet role/);
   assert.equal(key.shown.image, "");
   await poll(so, draft({ champion: "Jinx" }));
   assert.equal(globalThis.__skills.at(-1), "jinx bottom");
+});
+
+test("the key says when the runes are in but the summoner spells were refused", async () => {
+  const key = surface("key", "k", { autoApply: true });
+  client.noSpells = true;
+  await poll(start(key), draft({ position: "bottom", champion: "Jinx", locked: true }));
+  assert.deepEqual(client.applied, [KEYSTONES.bottom]);
+  assert.equal(key.shown.text, "✓ RUNES\nbottom");
+});
+
+test("a key in manual mode, or unsure of the lane, says to tap", async () => {
+  const key = surface("key", "k", { autoApply: false });
+  await poll(start(key), draft({ position: "bottom", champion: "Jinx", locked: true }));
+  assert.equal(key.shown.text, "TAP · BOT\nbottom");
+  assert.deepEqual(client.applied, []);
 });

@@ -6,6 +6,7 @@ import {
 } from "@elgato/streamdeck";
 import streamDeck from "@elgato/streamdeck";
 import { gameClient } from "../services/game-client";
+import { KEY, photoKey, showKey, showText } from "../services/key-image";
 import { getChampionIconByName } from "../services/lol-icons";
 import { numPref } from "../services/prefs";
 import { formatGold } from "../services/gold";
@@ -39,7 +40,7 @@ export class DeathTimer extends SingletonAction {
 				respawn_bar: { value: 0 },
 			});
 		}
-		return ev.action.setTitle("Death\nTimer");
+		return showText(ev.action, "Death\nTimer");
 	}
 
 	override onWillDisappear(ev: WillDisappearEvent): void | Promise<void> {
@@ -75,8 +76,7 @@ export class DeathTimer extends SingletonAction {
 						respawn_bar: { value: 0 },
 					});
 				} else {
-					await a.setImage("");
-					await a.setTitle("Death\nTimer");
+					await showText(a, "Death\nTimer");
 				}
 			}
 			return;
@@ -89,7 +89,7 @@ export class DeathTimer extends SingletonAction {
 				if (a.isDial()) {
 					await a.setFeedback({ status_text: "?", timer_text: "", respawn_bar: { value: 0 } });
 				} else {
-					await a.setTitle("Death\n?");
+					await showText(a, "Death\n?");
 				}
 			}
 			return;
@@ -117,8 +117,7 @@ export class DeathTimer extends SingletonAction {
 						respawn_bar: { value: barValue, bar_fill_c: "#E74C3C" },
 					});
 				} else {
-					if (champIcon) await a.setImage(champIcon);
-					await a.setTitle(canShop ? `💀 ${respawnSec}s\n🛒 ${goldStr}` : `💀 DEAD\n${respawnSec}s`);
+					await showKey(a, photoKey({ art: [champIcon], head: canShop ? `SHOP ${goldStr}` : "DEAD", main: `${respawnSec}s`, color: canShop ? KEY.gold : KEY.bad }));
 				}
 			}
 		} else {
@@ -135,8 +134,7 @@ export class DeathTimer extends SingletonAction {
 						respawn_bar: { value: 100, bar_fill_c: "#2ECC71" },
 					});
 				} else {
-					if (champIcon) await a.setImage(champIcon);
-					await a.setTitle(wasJustDead ? "ALIVE!\n✨" : `${me.championName}\nLv${me.level}`);
+					await showKey(a, photoKey({ art: [champIcon], head: "ALIVE", main: `Lv ${me.level}`, color: wasJustDead ? KEY.good : KEY.quiet }));
 				}
 			}
 		}

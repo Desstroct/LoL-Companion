@@ -47,7 +47,7 @@ const name = (i) => `C${i}`;
 test("the lead in gold, and your farm against your own average on that champion and lane", () => {
   const past = [rec(1, { cs: 110 }), rec(2, { cs: 120 }), rec(3, { cs: 130 }), rec(4, { cs: 10, champion: 9 }), rec(5, { cs: 10, lane: "jungle" })];
   const i = laneInsight(rec(6, { foeGold: 4400 }), [...past, rec(6)], name);
-  assert.equal(i.key, "GOLD @15\n+600g\n100 CS\navg 120");
+  assert.deepEqual(i.key, { head: "GOLD @15", main: "+600g", sub: "100 CS" });
   assert.deepEqual([i.value, i.detail, i.color], ["+600g · C2", "100 CS · your avg 120 (3g)", "#2ECC71"]);
   assert.equal(laneInsight(rec(6), past.slice(1), name).detail, "100 CS · no average yet");
   assert.deepEqual([4800, 5000, 5400].map((foeGold) => laneInsight(rec(6, { foeGold }), [], name).color), ["#AAAAAA", "#AAAAAA", "#AAAAAA"]);
@@ -65,7 +65,7 @@ const { CoachInsights } = await loadTs("src/actions/coach-insights.ts", {
   "champion-stats": "export const championStats = { getLaneShares: async () => globalThis.__coach.shares };",
   "lcu-api": `export const lcuApi = { get: async (url) => { globalThis.__coach.asked.push(url); return globalThis.__coach.answer(url); } };`,
   "player-profile": `export const playerProfile = { getGames: () => ({ puuid: globalThis.__coach.me, games: globalThis.__coach.games }), getVersion: () => globalThis.__coach.version, isWaitingForGame: () => !!globalThis.__coach.waiting,
-  getInsights: () => [{ label: "FORM", value: "5W 5L", detail: "", color: "#AAAAAA" }] };`,
+  getInsights: () => [{ label: "FORM", value: "5W 5L", detail: "", key: { head: "FORM", main: "5W 5L", sub: "" }, color: "#AAAAAA" }] };`,
 });
 const played = (n, minutesAgo, win) => ({ id: n, at: Date.now() - minutesAgo * 60_000, duration: 1800, champion: id("Yorick"), win });
 
@@ -78,7 +78,7 @@ test("after a game: the brake, then the lane, then the long view; a new game ret
   const poll = async () => { await coach.updateAll(); await new Promise((r) => setTimeout(r, 20)); await coach.updateAll(); };
   await poll();
   assert.equal(dial.shown.insight_label, "LAST GAME · GOLD AT 15");
-  assert.equal(key.shown.title, "GOLD @15\n-500g\n12 CS");
+  assert.equal(key.shown.text, "GOLD @15\n-500g\n12 CS");
   assert.equal(dial.shown.page_text, "1/2");
   await coach.onDialRotate({ action: dial, payload: { ticks: 1 } });
   assert.equal(dial.shown.insight_label, "FORM");

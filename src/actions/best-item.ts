@@ -12,11 +12,12 @@ import {
 import streamDeck from "@elgato/streamdeck";
 import type { GamePlayer } from "../types/lol";
 import { gameClient } from "../services/game-client";
+import { KEY, photoKey, showKey, showText, textKey } from "../services/key-image";
 import { gameMode } from "../services/game-mode";
 import { itemBuilds, ItemBuilds } from "../services/item-builds";
 import type { ItemBuild } from "../services/item-builds";
 import { dataDragon } from "../services/data-dragon";
-import { formatGold } from "../services/gold";
+import { formatGold, formatNeed } from "../services/gold";
 import { getItemIcon, prefetchItemIcons } from "../services/lol-icons";
 import { HoldDetector } from "../services/hold";
 import { flagPref, getPref } from "../services/prefs";
@@ -93,7 +94,7 @@ export class BestItem extends SingletonAction {
 				status_text: "",
 			});
 		}
-		return ev.action.setTitle("Best Item\nWaiting...");
+		return showText(ev.action, "Best Item\nWaiting...");
 	}
 
 	override onWillDisappear(ev: WillDisappearEvent): void | Promise<void> {
@@ -208,8 +209,7 @@ export class BestItem extends SingletonAction {
 			if (a.isDial()) {
 				await a.setFeedback({ item_icon: "", title: { value: "BEST ITEM", color: "#FFD700" }, item_name: text, cost_text: "", gold_bar: { value: 0 }, status_text: hint });
 			} else {
-				await a.setImage("");
-				await a.setTitle(keyTitle);
+				await showText(a, keyTitle);
 			}
 		}
 	}
@@ -244,8 +244,7 @@ export class BestItem extends SingletonAction {
 						status_text: "",
 					});
 				} else {
-					await a.setImage("");
-					await a.setTitle("Best Item\nNo game");
+					await showText(a, "Best Item\nNo game");
 				}
 			}
 			return;
@@ -259,7 +258,7 @@ export class BestItem extends SingletonAction {
 				if (a.isDial()) {
 					await a.setFeedback({ item_name: "Player?", cost_text: "", status_text: "" });
 				} else {
-					await a.setTitle("Best Item\n?");
+					await showText(a, "Best Item\n?");
 				}
 			}
 			return;
@@ -366,8 +365,7 @@ export class BestItem extends SingletonAction {
 						if (a.isDial()) {
 							await a.setFeedback({ item_icon: "", item_name: "Loading build...", cost_text: "", status_text: "" });
 						} else {
-							await a.setImage("");
-							await a.setTitle("Best Item\nLoading...");
+							await showText(a, "Best Item\nLoading...");
 						}
 					}
 				}
@@ -395,7 +393,7 @@ export class BestItem extends SingletonAction {
 								if (a.isDial()) {
 									await a.setFeedback({ item_name: "No data", cost_text: "", status_text: "" });
 								} else {
-									await a.setTitle("Best Item\nNo data");
+									await showText(a, "Best Item\nNo data");
 								}
 							}
 						}
@@ -488,9 +486,7 @@ export class BestItem extends SingletonAction {
 						});
 					} else {
 						const icons = await Promise.all(startItems.slice(0, 3).map((id) => getItemIcon(id)));
-						const names = startItems.slice(0, 3).map((id) => dataDragon.getItemName(id));
-						await a.setImage(composeStartingItemsKey(icons, names, totalCost));
-						await a.setTitle(thin ? "LOW DATA" : "");
+						await showKey(a, photoKey({ art: icons, head: thin ? "LOW DATA" : "START", main: formatGold(totalCost), color: thin ? KEY.caution : KEY.info }));
 					}
 				}
 				continue;
@@ -528,8 +524,7 @@ export class BestItem extends SingletonAction {
 							status_text: "Full build ✓",
 						});
 					} else {
-						await a.setImage(composeBuildCompleteKey(build.length));
-						await a.setTitle("");
+						await showKey(a, textKey({ head: "BUILD", main: "DONE", sub: `${build.length} items`, color: KEY.good }));
 					}
 					continue;
 				}
@@ -610,8 +605,15 @@ export class BestItem extends SingletonAction {
 					status_text: statusText,
 				});
 			} else {
-				await a.setImage(composeItemKey(itemIcon, itemName, playerGold, itemCost, canAfford, isNextToBuy, owned, build, playerItemIds, displayItemIdx, componentStr));
-				await a.setTitle(thin ? "LOW DATA" : "");
+				const slot = `${displayItemIdx + 1}/${build.length}`;
+				const part = isNextToBuy && !owned && !canAfford ? progress.component : null;
+				const said = owned ? { head: "OWNED", main: slot, color: KEY.good }
+					: !isNextToBuy ? { head: `ITEM ${slot}`, main: formatGold(itemCost), color: KEY.info }
+					: canAfford ? { head: "BUY NOW", main: formatGold(itemCost), color: KEY.good }
+					: part ? { head: "BUY NOW", main: formatGold(part.cost), color: KEY.info } // the component payable now, with its own picture
+					: { head: "NEED", main: formatNeed(itemCost - playerGold), color: KEY.gold };
+				const art = part ? await getItemIcon(part.id) : itemIcon;
+				await showKey(a, photoKey({ art: [art], ...said, ...(thin ? { head: "LOW DATA", color: KEY.caution } : {}) }));
 			}
 		}
 	}
@@ -764,189 +766,6 @@ function getComponentDisplay(itemId: number): string {
 	if (comps.length === 0) return "";
 	return comps.slice(0, 2).map(id => truncate(dataDragon.getItemName(id), 11)).join(" + ");
 }
-
-function escapeXml(str: string): string {
-	return str.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-}
-
-function composeStartingItemsKey(
-	icons: (string | null)[],
-	names: string[],
-	totalCost: number,
-): string {
-	const S = 144;
-	const cr = 12;
-	const GOLD_C = '#C89B3C';
-	const BLUE = '#3498DB';
-
-	const count = Math.min(icons.length, 3);
-	const iconSize = count === 1 ? 80 : count === 2 ? 58 : 40;
-	const gap = 8;
-	const totalW = count * iconSize + (count - 1) * gap;
-	const startX = Math.round((S - totalW) / 2);
-	const iconY = 24;
-
-	let itemsSvg = '';
-	for (let i = 0; i < count; i++) {
-		const x = startX + i * (iconSize + gap);
-		if (icons[i]) {
-			itemsSvg += `<clipPath id="si${i}"><rect x="${x}" y="${iconY}" width="${iconSize}" height="${iconSize}" rx="6"/></clipPath>
-			<image href="${icons[i]}" x="${x}" y="${iconY}" width="${iconSize}" height="${iconSize}" clip-path="url(#si${i})"/>`;
-		} else {
-			itemsSvg += `<rect x="${x}" y="${iconY}" width="${iconSize}" height="${iconSize}" rx="6" fill="#1a2a3a"/>`;
-		}
-		const cx = x + Math.round(iconSize / 2);
-		const nameY = iconY + iconSize + 12;
-		itemsSvg += `<text x="${cx}" y="${nameY}" font-size="9" fill="#CCCCCC" text-anchor="middle" font-family="sans-serif">${escapeXml(truncate(names[i] ?? "", 10))}</text>`;
-	}
-
-	const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${S}" height="${S}">
-		<rect width="${S}" height="${S}" rx="${cr}" fill="#0A1428"/>
-		<rect x="3" y="3" width="${S - 6}" height="${S - 6}" rx="${cr - 2}" fill="none" stroke="${BLUE}" stroke-width="3"/>
-		<text x="${S / 2}" y="16" font-size="10" fill="${BLUE}" text-anchor="middle" font-family="sans-serif" font-weight="600">STARTING</text>
-		${itemsSvg}
-		<text x="${S / 2}" y="136" font-size="10" fill="${GOLD_C}" text-anchor="middle" font-family="sans-serif">~${formatGold(totalCost)}</text>
-	</svg>`;
-
-	return `data:image/svg+xml;base64,${Buffer.from(svg).toString('base64')}`;
-}
-
-function composeItemKey(
-	itemIcon: string | null,
-	itemName: string,
-	playerGold: number,
-	itemCost: number,
-	canAfford: boolean,
-	isNextToBuy: boolean,
-	owned: boolean,
-	build: number[],
-	playerItemIds: Set<number>,
-	currentIdx: number,
-	componentStr: string,
-): string {
-	const S = 144;
-	const cr = 12;
-	const GREEN = '#2ECC71';
-	const GOLD_C = '#C89B3C';
-
-	let borderColor: string;
-	let glowColor = '';
-	if (owned) {
-		borderColor = GREEN;
-	} else if (canAfford && isNextToBuy) {
-		borderColor = GREEN;
-		glowColor = GREEN;
-	} else if (isNextToBuy) {
-		const progress = itemCost > 0 ? playerGold / itemCost : 0;
-		borderColor = progress >= 0.75 ? GOLD_C : '#555555';
-	} else {
-		borderColor = '#333333';
-	}
-
-	let statusText: string;
-	let statusColor: string;
-	if (owned) {
-		statusText = 'Owned ✓';
-		statusColor = GREEN;
-	} else if (canAfford && isNextToBuy) {
-		statusText = 'BUY NOW!';
-		statusColor = GREEN;
-	} else if (isNextToBuy) {
-		// componentStr carries "Now: <component>" when a component is affordable
-		if (componentStr.startsWith("Now: ")) {
-			statusText = componentStr;
-			statusColor = '#3498DB';
-		} else {
-			statusText = `Need ${formatGold(itemCost - playerGold)}`;
-			statusColor = GOLD_C;
-		}
-	} else {
-		statusText = componentStr || `${formatGold(itemCost)}`;
-		statusColor = '#AAAAAA';
-	}
-
-	const glowSvg = glowColor
-		? `<defs><radialGradient id="gl" cx="50%" cy="40%" r="60%">
-			<stop offset="0%" stop-color="${glowColor}" stop-opacity="0.3"/>
-			<stop offset="100%" stop-color="${glowColor}" stop-opacity="0"/>
-		   </radialGradient></defs>
-		   <rect x="4" y="4" width="${S - 8}" height="${S - 8}" rx="8" fill="url(#gl)"/>`
-		: '';
-
-	const iconSvg = itemIcon
-		? `<clipPath id="ic"><rect x="28" y="6" width="88" height="86" rx="8"/></clipPath>
-		   <image href="${itemIcon}" x="28" y="6" width="88" height="86" clip-path="url(#ic)"/>`
-		: `<rect x="28" y="6" width="88" height="86" rx="8" fill="#1a2a3a"/>
-		   <text x="72" y="57" font-size="32" text-anchor="middle" font-family="sans-serif" fill="#444">?</text>`;
-
-	const dotCount = Math.min(build.length, 6);
-	const dotR = 4;
-	const spacing = 14;
-	const totalW = (dotCount - 1) * spacing + dotR * 2;
-	const startX = Math.round((S - totalW) / 2) + dotR;
-	const dotY = 122;
-
-	let dots = '';
-	for (let i = 0; i < dotCount; i++) {
-		const cx = startX + i * spacing;
-		const slotOwned = isItemOwned(build[i], playerItemIds);
-		const isCurrent = i === currentIdx;
-		if (slotOwned) {
-			dots += `<circle cx="${cx}" cy="${dotY}" r="${dotR}" fill="${GREEN}"/>`;
-		} else if (isCurrent) {
-			dots += `<circle cx="${cx}" cy="${dotY}" r="${dotR + 1}" fill="${GOLD_C}"/>`;
-		} else {
-			dots += `<circle cx="${cx}" cy="${dotY}" r="${dotR}" fill="none" stroke="#555555" stroke-width="1.5"/>`;
-		}
-	}
-
-	const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${S}" height="${S}">
-		<rect width="${S}" height="${S}" rx="${cr}" fill="#0A1428"/>
-		${glowSvg}
-		${iconSvg}
-		<rect x="3" y="3" width="${S - 6}" height="${S - 6}" rx="${cr - 2}" fill="none" stroke="${borderColor}" stroke-width="3"/>
-		<text x="${S / 2}" y="106" font-size="11" fill="white" text-anchor="middle" font-family="sans-serif">${escapeXml(truncate(itemName, 14))}</text>
-		${dots}
-		<text x="${S / 2}" y="139" font-size="10" fill="${statusColor}" text-anchor="middle" font-family="sans-serif">${escapeXml(statusText)}</text>
-	</svg>`;
-
-	return `data:image/svg+xml;base64,${Buffer.from(svg).toString('base64')}`;
-}
-
-function composeBuildCompleteKey(buildLength: number): string {
-	const S = 144;
-	const cr = 12;
-	const GREEN = '#2ECC71';
-	const GOLD_C = '#C89B3C';
-
-	const dotCount = Math.min(buildLength, 6);
-	const dotR = 4;
-	const spacing = 14;
-	const totalW = (dotCount - 1) * spacing + dotR * 2;
-	const startX = Math.round((S - totalW) / 2) + dotR;
-	const dotY = 122;
-	let dots = '';
-	for (let i = 0; i < dotCount; i++) {
-		dots += `<circle cx="${startX + i * spacing}" cy="${dotY}" r="${dotR}" fill="${GREEN}"/>`;
-	}
-
-	const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${S}" height="${S}">
-		<rect width="${S}" height="${S}" rx="${cr}" fill="#0A1428"/>
-		<defs><radialGradient id="gl" cx="50%" cy="50%" r="55%">
-			<stop offset="0%" stop-color="${GREEN}" stop-opacity="0.25"/>
-			<stop offset="100%" stop-color="${GREEN}" stop-opacity="0"/>
-		</radialGradient></defs>
-		<rect x="4" y="4" width="${S - 8}" height="${S - 8}" rx="8" fill="url(#gl)"/>
-		<rect x="3" y="3" width="${S - 6}" height="${S - 6}" rx="${cr - 2}" fill="none" stroke="${GREEN}" stroke-width="3"/>
-		<text x="${S / 2}" y="64" font-size="48" text-anchor="middle" font-family="sans-serif" fill="${GREEN}">✓</text>
-		<text x="${S / 2}" y="92" font-size="14" fill="white" text-anchor="middle" font-family="sans-serif">Build</text>
-		<text x="${S / 2}" y="108" font-size="14" fill="${GOLD_C}" text-anchor="middle" font-family="sans-serif">Complete!</text>
-		${dots}
-	</svg>`;
-
-	return `data:image/svg+xml;base64,${Buffer.from(svg).toString('base64')}`;
-}
-
 
 function truncate(str: string, maxLen: number): string {
 	if (str.length <= maxLen) return str;

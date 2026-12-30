@@ -16,6 +16,7 @@ import { readFile } from "node:fs/promises";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { lcuConnector } from "../services/lcu-connector";
+import { KEY, photoKey, showKey, showText } from "../services/key-image";
 import { lcuApi } from "../services/lcu-api";
 import { gameMode } from "../services/game-mode";
 import { dataDragon } from "../services/data-dragon";
@@ -69,8 +70,6 @@ function spellNames(ids: number[]): string {
 // ─── Image caches ───
 const PLUGIN_DIR = join(dirname(fileURLToPath(import.meta.url)), "..");
 const keystoneCache = new Map<number, string>(); // keystoneId → raw base64
-const treeCache = new Map<number, string>(); // treeStyleId → raw base64
-const composedCache = new Map<string, string>(); // "keystoneId:treeId" → data URI
 
 /** Load a keystone icon as raw base64. Tries local disk first, falls back to DDragon CDN. */
 async function getKeystoneBase64(keystoneId: number): Promise<string | null> {
@@ -94,89 +93,12 @@ async function getKeystoneBase64(keystoneId: number): Promise<string | null> {
 	return b64;
 }
 
-/** Load a rune tree style icon from disk as raw base64 (cached) */
-async function getTreeBase64(treeStyleId: number): Promise<string | null> {
-	if (treeCache.has(treeStyleId)) return treeCache.get(treeStyleId)!;
-	try {
-		const imgPath = join(PLUGIN_DIR, "imgs", "actions", "auto-rune", "trees", `${treeStyleId}@2x.png`);
-		const b64 = (await readFile(imgPath)).toString("base64");
-		treeCache.set(treeStyleId, b64);
-		return b64;
-	} catch {
-		return null;
-	}
-}
-
-// LoL color palette (must match generate-icons.mjs)
-const GOLD = "#C89B3C";
-const DARK_BLUE = "#0A1428";
-
 const GREEN = "#27AE60";
 
-/**
- * Compose an SVG key image with primary keystone (large, centered) and
- * secondary tree icon (small badge, bottom-right corner).
- * When applied=true, the border turns green to indicate runes are active.
- * Returns a data:image/svg+xml;base64 URI ready for setImage().
- */
-async function composeRuneImage(keystoneId: number, subStyleId: number, applied: boolean): Promise<string | null> {
-	const cacheKey = `${keystoneId}:${subStyleId}:${applied ? 1 : 0}`;
-	if (composedCache.has(cacheKey)) return composedCache.get(cacheKey)!;
-
-	const ksB64 = await getKeystoneBase64(keystoneId);
-	if (!ksB64) return null;
-	const treeB64 = await getTreeBase64(subStyleId);
-
-	const S = 144; // @2x key size
-	const br = applied ? 5 : 3; // thicker border when applied
-	const cr = 14; // corner radius
-	const pad = 14; // inner padding for keystone
-	const ksSize = S - pad * 2; // keystone icon area
-
-	// Secondary tree badge position (bottom-right)
-	const badgeSize = 44;
-	const badgeX = S - badgeSize - 6;
-	const badgeY = S - badgeSize - 6;
-	const badgeCx = badgeX + badgeSize / 2;
-	const badgeCy = badgeY + badgeSize / 2;
-	const badgeR = badgeSize / 2;
-
-	const treeBadge = treeB64
-		? `<circle cx="${badgeCx}" cy="${badgeCy}" r="${badgeR + 3}" fill="${DARK_BLUE}" stroke="${GOLD}" stroke-width="1.5"/>
-		   <clipPath id="tc"><circle cx="${badgeCx}" cy="${badgeCy}" r="${badgeR}"/></clipPath>
-		   <image href="data:image/png;base64,${treeB64}" x="${badgeX}" y="${badgeY}" width="${badgeSize}" height="${badgeSize}" clip-path="url(#tc)"/>`
-		: "";
-
-	const borderColor = applied ? GREEN : GOLD;
-	const glowColor = applied ? GREEN : GOLD;
-	const glowOpacity = applied ? "0.45" : "0.22";
-	const glowRadius = applied ? 68 : 55;
-
-	// Green checkmark badge (top-right) when applied
-	const checkBadge = applied
-		? `<circle cx="120" cy="24" r="16" fill="${GREEN}"/>
-		   <circle cx="120" cy="24" r="16" fill="none" stroke="#1a7a3a" stroke-width="1.5"/>
-		   <path d="M111 24 l5 5 l10 -10" stroke="white" stroke-width="3.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>`
-		: "";
-
-	const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${S}" height="${S}">
-		<rect width="${S}" height="${S}" rx="${cr}" fill="${DARK_BLUE}"/>
-		<defs><radialGradient id="g" cx="50%" cy="50%" r="50%">
-			<stop offset="0%" stop-color="${glowColor}" stop-opacity="${glowOpacity}"/>
-			<stop offset="55%" stop-color="${glowColor}" stop-opacity="0.10"/>
-			<stop offset="100%" stop-color="${glowColor}" stop-opacity="0"/>
-		</radialGradient></defs>
-		<circle cx="72" cy="72" r="${glowRadius}" fill="url(#g)"/>
-		<rect x="${br}" y="${br}" width="${S - br * 2}" height="${S - br * 2}" rx="${cr - br}" stroke="${borderColor}" stroke-width="${br}" fill="none"/>
-		<image href="data:image/png;base64,${ksB64}" x="${pad}" y="${pad}" width="${ksSize}" height="${ksSize}"/>
-		${treeBadge}
-		${checkBadge}
-	</svg>`;
-
-	const dataUri = `data:image/svg+xml;base64,${Buffer.from(svg).toString("base64")}`;
-	composedCache.set(cacheKey, dataUri);
-	return dataUri;
-}
+/** What players call the keystones whose name does not fit on a key. */
+const KEYSTONE_SHORT: Record<number, string> = {
+	8005: "PTA", 8021: "Fleet", 8229: "Comet", 8230: "Stormraider", 8351: "Glacial", 8360: "Spellbook", 8437: "Grasp", 8992: "Deathfire",
+};
 
 /** Keystone-only data URI (for dial feedback that needs just the icon) */
 async function getKeystoneImage(keystoneId: number): Promise<string | null> {
@@ -231,7 +153,7 @@ export class AutoRune extends SingletonAction<AutoRuneSettings> {
 				wr_bar: { value: 0 },
 			});
 		}
-		return ev.action.setTitle(`${mode} Rune\n${role}`);
+		return showText(ev.action, `${mode} Rune\n${role}`);
 	}
 
 	override onWillDisappear(ev: WillDisappearEvent<AutoRuneSettings>): void | Promise<void> {
@@ -337,7 +259,7 @@ export class AutoRune extends SingletonAction<AutoRuneSettings> {
 				if (a.isDial()) {
 					await a.setFeedback({ keystone_icon: "", title: "Auto Rune", rune_name: "Offline", rune_info: "", wr_bar: { value: 0 } });
 				} else {
-					await a.setImage(""); await a.setTitle("Runes\nOffline");
+					await showText(a, "Runes\nOffline");
 				}
 			}
 			return;
@@ -349,7 +271,7 @@ export class AutoRune extends SingletonAction<AutoRuneSettings> {
 				if (a.isDial()) {
 					await a.setFeedback({ keystone_icon: "", title: "Auto Rune", rune_name: "N/A in Arena", rune_info: "", wr_bar: { value: 0 } });
 				} else {
-					await a.setImage(""); await a.setTitle("Runes\nN/A Arena");
+					await showText(a, "Runes\nN/A Arena");
 				}
 			}
 			return;
@@ -385,8 +307,7 @@ export class AutoRune extends SingletonAction<AutoRuneSettings> {
 							wr_bar: { value: 0 },
 						});
 					} else {
-						await a.setImage("");
-						await a.setTitle(`${mode} Rune\n${role}`);
+						await showText(a, `${mode} Rune\n${role}`);
 					}
 				}
 			}
@@ -478,8 +399,7 @@ export class AutoRune extends SingletonAction<AutoRuneSettings> {
 					wr_bar: { value: 0 },
 				});
 			} else {
-				await a.setImage("");
-				await a.setTitle(`${champ.name}\n${message}`);
+				await showText(a, `${champ.name}\n${message}`);
 			}
 			if (lane === "") {
 				state.loading = "";
@@ -551,7 +471,6 @@ export class AutoRune extends SingletonAction<AutoRuneSettings> {
 		// "Tap": automatic, but nothing confirms that this lane is the one played
 		const applies = !settings.autoApply ? "Manual" : state.sure ? "Auto" : "Tap";
 		const lane = toLane(state.lastLane);
-		const mode = lane ? `${applies} · ${LANE_LABEL[lane]}` : applies;
 
 		if (!rune) {
 			if (a.isDial()) {
@@ -564,17 +483,14 @@ export class AutoRune extends SingletonAction<AutoRuneSettings> {
 					wr_bar: { value: 0 },
 				});
 			} else {
-				await a.setImage("");
-				await a.setTitle(`${champName}\nNo data${lane ? ` ${LANE_LABEL[lane]}` : ""}`);
+				await showText(a, `${champName}\nNo data${lane ? ` ${LANE_LABEL[lane]}` : ""}`);
 			}
 			return;
 		}
 
 		// Top = the two pages are the same; Best = highest win rate; Pop = most played
 		const label = rune.identical ? "Top" : rune.source === "highest_wr" ? "Best" : "Pop";
-		const pageName = rune.identical ? "Top page" : rune.source === "highest_wr" ? "Best WR" : "Popular";
 		const fullyApplied = state.applied && state.spellsApplied;
-		const appliedMark = fullyApplied ? " ✅" : state.applied ? " ✓" : "";
 		const gamesStr = rune.games >= 1000 ? `${(rune.games / 1000).toFixed(1)}k` : `${rune.games}`;
 		const barColor = state.applied ? GREEN
 			: rune.winRate >= 54 ? "#2ECC71"
@@ -623,15 +539,16 @@ export class AutoRune extends SingletonAction<AutoRuneSettings> {
 				spell2_icon: spell2Icon ?? "",
 			});
 		} else {
-			// Set key image: primary keystone + secondary tree badge, green border + checkmark when applied
-			const composedImg = await composeRuneImage(keystoneId, rune.subStyleId, state.applied);
-			if (composedImg) {
-				await a.setImage(composedImg);
-			} else if (keystoneImg) {
-				await a.setImage(keystoneImg);
-			}
-			// Which page is shown matters now that a hold switches it
-			await a.setTitle(`${champName}${appliedMark}\n${rune.thin ? "LOW DATA" : pageName}\n${mode}`);
+			// "✓ RUNES": the page is in, the summoner spells are not
+			const head = rune.thin ? `${state.applied ? "✓ " : ""}LOW DATA` : fullyApplied ? "✓ APPLIED" : state.applied ? "✓ RUNES" : `${applies === "Auto" ? "AUTO" : "TAP"}${lane ? ` · ${LANE_LABEL[lane]}` : ""}`; // manual or unsure of the lane: a tap applies
+			await showKey(a, photoKey({
+				art: [keystoneImg],
+				head,
+				main: KEYSTONE_SHORT[keystoneId] ?? rune.keystoneName,
+				color: rune.thin ? KEY.caution : state.applied ? KEY.good : applies === "Tap" ? KEY.caution : KEY.info,
+				// A hold switches the page: say when it is not the usual one
+				badge: rune.source === "highest_wr" && !rune.identical ? { text: "BEST", color: KEY.even } : undefined,
+			}));
 		}
 	}
 

@@ -6,6 +6,7 @@ import {
 } from "@elgato/streamdeck";
 import streamDeck from "@elgato/streamdeck";
 import { lcuConnector } from "../services/lcu-connector";
+import { KEY, shortName, showKey, showText, textKey } from "../services/key-image";
 import { lcuApi } from "../services/lcu-api";
 import { gameClient } from "../services/game-client";
 import { dataDragon } from "../services/data-dragon";
@@ -49,7 +50,7 @@ export class CompCheck extends SingletonAction {
 				dmg_bar: { value: 50 },
 			});
 		}
-		return ev.action.setTitle("Comp\nCheck");
+		return showText(ev.action, "Comp\nCheck");
 	}
 
 	override onWillDisappear(ev: WillDisappearEvent): void | Promise<void> {
@@ -82,8 +83,7 @@ export class CompCheck extends SingletonAction {
 					dmg_bar: { value: 50 },
 				});
 			} else {
-				await a.setImage("");
-				await a.setTitle(`Comp\n${msg}`);
+				await showText(a, `Comp\n${msg}`);
 			}
 		}
 	}
@@ -168,11 +168,10 @@ export class CompCheck extends SingletonAction {
 					dmg_bar: { value: adShare, bar_fill_c: RED },
 				});
 			} else {
-				await a.setImage("");
-				const allyShort = ally.count > 0 ? compLabel(ally) : "—";
-				const enemyShort = enemy.count > 0 ? `vs ${compLabel(enemy)}` : "";
-				const adviceShort = need ? needAdvice(need, 0) : advice.replace("→ ", "");
-				await a.setTitle(`${allyShort}\n${enemyShort}\n${adviceShort}`);
+				const stack = advice.startsWith("→ Stack ") ? advice.slice("→ Stack ".length).toUpperCase() : "";
+				await showKey(a, need ? textKey({ head: "BUY", main: needAdvice(need, 0).toUpperCase(), sub: `vs ${shortName(need.who[0] ?? "", 90)}`, color: KEY.caution })
+					: stack ? textKey({ head: "BUY", main: stack, sub: `vs ${compLabel(enemy)}`, color: KEY.caution })
+					: textKey({ head: "TEAMS", main: ally.count > 0 ? compLabel(ally) : "—", sub: enemy.count > 0 ? `vs ${compLabel(enemy)}` : "", color: KEY.quiet }));
 			}
 		}
 	}

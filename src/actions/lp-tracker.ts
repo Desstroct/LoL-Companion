@@ -9,6 +9,7 @@ import {
 } from "@elgato/streamdeck";
 import streamDeck from "@elgato/streamdeck";
 import { lcuConnector } from "../services/lcu-connector";
+import { KEY, photoKey, showKey, showText } from "../services/key-image";
 import { lcuApi } from "../services/lcu-api";
 import { getRankedEmblemIcon } from "../services/lol-icons";
 import { readFile, writeFile, mkdir } from "node:fs/promises";
@@ -139,7 +140,7 @@ export class LpTracker extends SingletonAction<LpTrackerSettings> {
 				delta_text: "",
 			});
 		}
-		return ev.action.setTitle("LP\nTracker");
+		return showText(ev.action, "LP\nTracker");
 	}
 
 	override onWillDisappear(ev: WillDisappearEvent<LpTrackerSettings>): void | Promise<void> {
@@ -198,8 +199,7 @@ export class LpTracker extends SingletonAction<LpTrackerSettings> {
 						delta_text: "",
 					});
 				} else {
-					await a.setImage("");
-					await a.setTitle("LP\nOffline");
+					await showText(a, "LP\nOffline");
 				}
 			}
 			return;
@@ -218,8 +218,7 @@ export class LpTracker extends SingletonAction<LpTrackerSettings> {
 						delta_text: "",
 					});
 				} else {
-					await a.setImage("");
-					await a.setTitle("LP\nNo Data");
+					await showText(a, "LP\nNo Data");
 				}
 			}
 			return;
@@ -242,8 +241,7 @@ export class LpTracker extends SingletonAction<LpTrackerSettings> {
 						delta_text: "",
 					});
 				} else {
-					await a.setImage("");
-					await a.setTitle(`${qLabel}\nUnranked`);
+					await showText(a, `${qLabel}\nUnranked`);
 				}
 				continue;
 			}
@@ -309,10 +307,11 @@ export class LpTracker extends SingletonAction<LpTrackerSettings> {
 					queue_text: qLabel,
 				});
 			} else {
-				if (emblemIcon) await a.setImage(emblemIcon);
-				const lines = [`${tierLabel} ${div}`, `${lp} LP`, `${winRate}% WR`];
-				if (deltaStr) lines.push(deltaStr);
-				await a.setTitle(lines.join("\n"));
+				const change = deltaStr.startsWith("+") ? KEY.good : deltaStr.startsWith("-") ? KEY.bad : KEY.gold;
+				await showKey(a, photoKey({
+					art: [emblemIcon], whole: true, head: `${tierLabel} ${div}`, main: `${lp} LP`, color: change,
+					badge: change === KEY.gold ? undefined : { text: deltaStr.replace(" LP", ""), color: change },
+				}));
 			}
 		}
 	}

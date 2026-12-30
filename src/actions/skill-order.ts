@@ -12,6 +12,7 @@ import {
 } from "@elgato/streamdeck";
 import streamDeck from "@elgato/streamdeck";
 import { lcuConnector } from "../services/lcu-connector";
+import { KEY, showKey, showText, textKey } from "../services/key-image";
 import { lcuApi } from "../services/lcu-api";
 import { gameMode } from "../services/game-mode";
 import { gameClient } from "../services/game-client";
@@ -73,6 +74,8 @@ interface SkillOrderState {
 	detailView: boolean;
 	/** Current champion level from Live Client API (0 = not in game) */
 	currentLevel: number;
+	/** Skill to take now, null outside a game */
+	nextSkill: string | null;
 }
 
 type SkillOrderSettings = {
@@ -90,6 +93,21 @@ type SkillOrderSettings = {
  *   - Press: toggle priority vs full order
  *   - Touch: refresh
  */
+/**
+ * The skill to take now: the first point of the order the player does not have yet, read from the real skill
+ * levels. The champion level alone is late by one: it goes up before the point is spent. Null once all 15 are taken.
+ */
+export function nextSkill(sequence: string, { level, abilities }: { level: number; abilities?: Partial<Record<string, { abilityLevel: number }>> }): string | null {
+	const letters = [...sequence].map((d) => SKILL_LETTER[parseInt(d)]);
+	if (!abilities || letters.some((l) => typeof abilities[l]?.abilityLevel !== "number")) return letters[level] ?? null;
+	const wanted: Record<string, number> = {};
+	for (const l of letters) {
+		wanted[l] = (wanted[l] ?? 0) + 1;
+		if (wanted[l] > abilities[l]!.abilityLevel) return l;
+	}
+	return null;
+}
+
 @action({ UUID: "com.desstroct.lol-api.skill-order" })
 export class SkillOrder extends SingletonAction<SkillOrderSettings> {
 	private pollInterval: ReturnType<typeof setInterval> | null = null;
@@ -108,7 +126,7 @@ export class SkillOrder extends SingletonAction<SkillOrderSettings> {
 				wr_bar: { value: 0 },
 			});
 		}
-		return ev.action.setTitle("Skill\nOrder");
+		return showText(ev.action, "Skill\nOrder");
 	}
 
 	override onWillDisappear(ev: WillDisappearEvent<SkillOrderSettings>): void | Promise<void> {
@@ -153,6 +171,7 @@ export class SkillOrder extends SingletonAction<SkillOrderSettings> {
 				selectedIndex: 0,
 				detailView: false,
 				currentLevel: 0,
+				nextSkill: null,
 			};
 			this.actionStates.set(actionId, s);
 		}
@@ -203,6 +222,7 @@ export class SkillOrder extends SingletonAction<SkillOrderSettings> {
 						state.fullOrder = [];
 						state.selectedIndex = 0;
 						state.currentLevel = 0;
+						state.nextSkill = null;
 						if (a.isDial()) {
 							await a.setFeedback({
 								title: "Skill Order",
@@ -211,8 +231,7 @@ export class SkillOrder extends SingletonAction<SkillOrderSettings> {
 								wr_bar: { value: 0 },
 							});
 						} else {
-							await a.setImage("");
-							await a.setTitle("Skill\nOrder");
+							await showText(a, "Skill\nOrder");
 						}
 					}
 				}
@@ -223,8 +242,11 @@ export class SkillOrder extends SingletonAction<SkillOrderSettings> {
 					if (activePlayer) {
 						for (const a of this.actions) {
 							const state = this.getState(a.id);
-							if (state.fullOrder.length > 0 && activePlayer.level !== state.currentLevel) {
+							const order = state.fullOrder[state.selectedIndex];
+							const next = order ? nextSkill(String(order.sequence), activePlayer) : null;
+							if (order && (activePlayer.level !== state.currentLevel || next !== state.nextSkill)) {
 								state.currentLevel = activePlayer.level;
+								state.nextSkill = next;
 								await this.renderAction(a, state);
 							}
 						}
@@ -268,8 +290,7 @@ export class SkillOrder extends SingletonAction<SkillOrderSettings> {
 				if (a.isDial()) {
 					await a.setFeedback({ title: champ.name, skill_order: message, skill_info: aram ? "" : "No role given", wr_bar: { value: 0 } });
 				} else {
-					await a.setImage("");
-					await a.setTitle(`${champ.name}\n${message}`);
+					await showText(a, `${champ.name}\n${message}`);
 				}
 				continue;
 			}
@@ -292,8 +313,7 @@ export class SkillOrder extends SingletonAction<SkillOrderSettings> {
 					wr_bar: { value: 0 },
 				});
 			} else {
-				await a.setImage("");
-				await a.setTitle(`${champ.name}\nLoading...`);
+				await showText(a, `${champ.name}\nLoading...`);
 			}
 
 			// Current patch and lane first
@@ -319,8 +339,7 @@ export class SkillOrder extends SingletonAction<SkillOrderSettings> {
 						wr_bar: { value: 0 },
 					});
 				} else {
-					await a.setImage(this.composeUnavailableImage(champ.name));
-					await a.setTitle("");
+					await showKey(a, textKey({ head: "SKILLS", main: "NO DATA", sub: champ.name, color: KEY.quiet }));
 				}
 				continue;
 			}
@@ -366,8 +385,7 @@ export class SkillOrder extends SingletonAction<SkillOrderSettings> {
 					wr_bar: { value: 0 },
 				});
 			} else {
-				await a.setImage("");
-				await a.setTitle(`${champName}\nNo skill data`);
+				await showText(a, `${champName}\nNo skill data`);
 			}
 			return;
 		}
@@ -397,11 +415,11 @@ export class SkillOrder extends SingletonAction<SkillOrderSettings> {
 			});
 		} else {
 			const orderData = state.fullOrder[state.selectedIndex] ?? null;
-			const img = this.composeSkillImage(prio, state.detailView ? orderData : null, state.currentLevel, orderData);
-			if (img) {
-				await a.setImage(img);
-			}
-			await a.setTitle(state.detailView ? "" : `${champName}`);
+			if (state.detailView && orderData) return showKey(a, this.composeGrid(orderData, state.currentLevel));
+			const order = prio.order.split("").join(" › ");
+			await showKey(a, state.nextSkill
+				? textKey({ head: "LEVEL UP", main: state.nextSkill, sub: order, color: KEY.info })
+				: textKey({ head: stale ? "OLD DATA" : "MAX ORDER", main: order, sub: stale ?? (prio.winRate > 0 ? `${prio.winRate.toFixed(0)}% WR` : ""), color: stale ? KEY.caution : KEY.info }));
 		}
 	}
 
@@ -419,25 +437,13 @@ export class SkillOrder extends SingletonAction<SkillOrderSettings> {
 			.join(" ");
 	}
 
-	/**
-	 * Compose an SVG key image showing the skill max order.
-	 * Shows "Q > E > W" with colored skill letters.
-	 * If fullOrder is given, also shows the level-by-level grid.
-	 */
-	private composeSkillImage(
-		prio: SkillPriorityData,
-		fullOrder?: SkillOrderData | null,
-		currentLevel = 0,
-		levelOrder?: SkillOrderData | null,
-	): string | null {
+	/** The level-by-level grid, on a key press. */
+	private composeGrid(fullOrder: SkillOrderData, currentLevel = 0): string {
 		const S = 144;
 		const cr = 14;
 
-		const skills = prio.order.split(""); // e.g., ["Q", "E", "W"]
-
 		let content: string;
-
-		if (fullOrder) {
+		{
 			// Detail view: level-by-level grid
 			const digits = String(fullOrder.sequence).split("");
 			const cellW = 9;
@@ -492,28 +498,6 @@ export class SkillOrder extends SingletonAction<SkillOrderSettings> {
 			grid += `<text x="${S / 2}" y="${startY + 4 * (cellH + rowGap) + 16}" font-size="11" fill="${GOLD}" text-anchor="middle" font-family="sans-serif">${nextSkillLabel}</text>`;
 
 			content = grid;
-		} else {
-			// Simple view: Q > E > W
-			const orderStr = skills
-				.map((s) => {
-					const color = SKILL_COLORS[s] ?? "#FFF";
-					return `<tspan fill="${color}" font-weight="bold">${s}</tspan>`;
-				})
-				.join(`<tspan fill="#888"> › </tspan>`);
-
-			const nextSkill = currentLevel > 0 && currentLevel < 15 && levelOrder
-				? SKILL_LETTER[parseInt(String(levelOrder.sequence)[currentLevel])] ?? null
-				: null;
-			const bottomLine = nextSkill
-				? `<text x="${S / 2}" y="98" font-size="11" fill="${GOLD}" text-anchor="middle" font-family="sans-serif">Lv${currentLevel} → take ${nextSkill}</text>`
-				// Static data has no pick rate (it showed "0% Pick Rate"): show the data patch when it is old
-				: `<text x="${S / 2}" y="98" font-size="11" fill="#888" text-anchor="middle" font-family="sans-serif">${prio.pickRate > 0 ? `${prio.pickRate}% Pick Rate` : (prio.fromTable ? staleTag(dataDragon.getVersion()) ?? "" : "")}</text>`;
-
-			content = `
-				<text x="${S / 2}" y="52" font-size="28" text-anchor="middle" font-family="sans-serif">${orderStr}</text>
-				<text x="${S / 2}" y="78" font-size="13" fill="${GOLD}" text-anchor="middle" font-family="sans-serif">${prio.winRate > 0 ? `${prio.winRate}% WR` : ""}</text>
-				${bottomLine}
-			`;
 		}
 
 		const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${S}" height="${S}">
@@ -526,18 +510,5 @@ export class SkillOrder extends SingletonAction<SkillOrderSettings> {
 		return `data:image/svg+xml;base64,${b64}`;
 	}
 
-	/** Compose a key image showing that skill data is unavailable. */
-	private composeUnavailableImage(champName: string): string {
-		const S = 144;
-		const cr = 14;
-		const shortName = champName.length > 12 ? champName.slice(0, 11) + "…" : champName;
-		const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${S}" height="${S}">
-			<rect width="${S}" height="${S}" rx="${cr}" fill="${DARK_BLUE}"/>
-			<rect x="3" y="3" width="${S - 6}" height="${S - 6}" rx="${cr - 1}" fill="none" stroke="#555" stroke-width="1.5" opacity="0.4"/>
-			<text x="${S / 2}" y="48" font-size="13" fill="#888" text-anchor="middle" font-family="sans-serif">${shortName}</text>
-			<text x="${S / 2}" y="74" font-size="14" fill="#E74C3C" text-anchor="middle" font-family="sans-serif">Skill Order</text>
-			<text x="${S / 2}" y="98" font-size="11" fill="#666" text-anchor="middle" font-family="sans-serif">Unavailable</text>
-		</svg>`;
-		return `data:image/svg+xml;base64,${Buffer.from(svg).toString("base64")}`;
-	}
+
 }

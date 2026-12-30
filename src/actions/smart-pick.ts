@@ -14,6 +14,7 @@ import {
 } from "@elgato/streamdeck";
 import streamDeck from "@elgato/streamdeck";
 import { lcuConnector } from "../services/lcu-connector";
+import { KEY, photoKey, showKey, showText } from "../services/key-image";
 import { lcuApi } from "../services/lcu-api";
 import { gameMode } from "../services/game-mode";
 import { dataDragon } from "../services/data-dragon";
@@ -48,8 +49,15 @@ function verdict(p: RankedPick): { tag: string; percent: string; color: string }
 	return {
 		tag: p.hard ? "RISKY" : p.isNew ? "TRY" : "",
 		percent: `${wr.toFixed(0)}%`,
-		color: p.hard || wr < 49 ? "#E74C3C" : wr >= 51 ? "#2ECC71" : "#FFFFFF",
+		color: p.hard ? KEY.caution : p.isNew ? KEY.info : wr < 49 ? KEY.bad : wr >= 51 ? KEY.good : KEY.even,
 	};
+}
+
+/** The key says what to do with the champion: play it (yours), try it (not yours), or beware. */
+function pickKey(p: RankedPick, icon: string | null): string {
+	const { percent } = verdict(p);
+	const [word, color] = p.hard ? ["RISKY", KEY.caution] : !p.comfort ? ["TRY", KEY.info] : ["PICK", measured(p) < 49 ? KEY.caution : KEY.good];
+	return photoKey({ art: [icon], head: `${word} ${percent}`, main: p.name, color });
 }
 
 /** Champions of yours a ban is chosen for, before you declare one. */
@@ -121,7 +129,7 @@ export class SmartPick extends SingletonAction<SmartPickSettings> {
 				champ3_icon: "", champ3_name: "", champ3_wr: "",
 			});
 		}
-		return ev.action.setTitle(`Smart\n${roleLabel}`);
+		return showText(ev.action, `Smart\n${roleLabel}`);
 	}
 
 	/**
@@ -198,7 +206,7 @@ export class SmartPick extends SingletonAction<SmartPickSettings> {
 
 		if (a.isKey()) {
 			// Name the mode for a moment, then show the new top pick
-			await a.setTitle(`Mode\n${MODE_LABEL[state.mode]}`);
+			await showText(a, `Mode\n${MODE_LABEL[state.mode]}`);
 			setTimeout(() => {
 				this.renderCurrent(a, state).catch((e) => logger.error(`renderCurrent error: ${e}`));
 			}, 1500);
@@ -225,13 +233,9 @@ export class SmartPick extends SingletonAction<SmartPickSettings> {
 			return;
 		}
 		const best = picks[0];
-		const lane = state.lane ? `${LANE_LABEL[state.lane]} ` : "";
 		const icon = await getChampionIcon(best.alias);
 		if (state.lastPicks !== picks) return; // another lane or draft while the icon was loading
-		await a.setImage(icon ?? "");
-		const star = best.comfort ? "★" : "";
-		const { tag, percent } = verdict(best);
-		await a.setTitle(`${tag ? `${tag}\n` : ""}${star}${best.name}\n${lane}${percent}`);
+		await showKey(a, pickKey(best, icon));
 	}
 
 	/** Replace everything on screen by a message: no champion of an earlier view may stay beside it. */
@@ -249,8 +253,7 @@ export class SmartPick extends SingletonAction<SmartPickSettings> {
 				champ3_icon: "", champ3_name: "", champ3_wr: "",
 			});
 		} else {
-			await a.setImage("");
-			await a.setTitle(keyTitle);
+			await showText(a, keyTitle);
 		}
 	}
 
@@ -493,7 +496,6 @@ export class SmartPick extends SingletonAction<SmartPickSettings> {
 			const { kind, threats } = await this.findBans(declared, pool, lane, tier, excluded);
 			if (state.wanted !== hash) return; // the draft moved on meanwhile
 			const title = `BAN ${label} · ${kind === "pick" ? `for ${champ?.name}` : kind === "pool" ? "your champions" : "lane threats"}`;
-			const heading = kind === "pick" ? `FOR ${champ?.name}` : kind === "pool" ? "MY POOL" : `BAN ${label}`;
 
 			// Personal matchup memory: "!" when you have lost most of your games against it (chance ruled out)
 			const enemyRecords = playerProfile.getEnemyRecordMap();
@@ -546,8 +548,8 @@ export class SmartPick extends SingletonAction<SmartPickSettings> {
 				const top = threats[0];
 				const icon = await getChampionIcon(top.alias);
 				if (state.wanted !== hash) return;
-				await a.setImage(icon ?? "");
-				await a.setTitle(`${heading}\n${top.name}\n${figures(top)}`);
+				// The figures are on the dial: a key only has to say who
+				await showKey(a, photoKey({ art: [icon], head: "BAN", main: top.name, color: KEY.bad }));
 			}
 		} catch (e) {
 			logger.error(`Ban advice error: ${e}`);
@@ -612,7 +614,7 @@ export class SmartPick extends SingletonAction<SmartPickSettings> {
 				champ3_icon: "", champ3_name: "", champ3_wr: "",
 			});
 		} else {
-			await a.setTitle(`Smart ${label}\nSearching...`);
+			await showText(a, `Smart ${label}\nSearching...`);
 		}
 
 		try {

@@ -76,7 +76,7 @@ export function laneInsight(record: LaneRecord, others: LaneRecord[], nameOf: (c
 	const versusSelf = same.length >= MIN_AVERAGE_GAMES ? `your avg ${Math.round(average)} (${same.length}g)` : "no average yet";
 	const label = "LAST GAME · GOLD AT 15";
 	const farm = `${amount(record)} ${unit}`;
-	const onKey = (gold: string): string => ["GOLD @15", gold, ...(unit === "CS" ? [farm] : []), ...(same.length >= MIN_AVERAGE_GAMES ? [`avg ${Math.round(average)}`] : [])].join("\n");
+	const onKey = (gold: string): CoachInsight["key"] => ({ head: "GOLD @15", main: gold, sub: unit === "CS" ? farm : "" });
 	const detail = `${amount(record)} ${unit} · ${versusSelf}`;
 	if (record.foe === null || record.foeGold === null) return { label, value: `${record.gold} gold`, detail, key: onKey(`${record.gold}g`), color: "#AAAAAA" };
 	const lead = record.gold - record.foeGold;

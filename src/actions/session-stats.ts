@@ -13,6 +13,7 @@ import {
 } from "@elgato/streamdeck";
 import streamDeck from "@elgato/streamdeck";
 import { lcuConnector } from "../services/lcu-connector";
+import { KEY, showKey, showText, textKey } from "../services/key-image";
 import { lcuApi } from "../services/lcu-api";
 import { dataDragon } from "../services/data-dragon";
 import { getRankedEmblemIcon } from "../services/lol-icons";
@@ -110,7 +111,7 @@ export class SessionStats extends SingletonAction<SessionStatsSettings> {
 				winrate_bar: { value: 0 },
 			});
 		}
-		return ev.action.setTitle("Session\nStats");
+		return showText(ev.action, "Session\nStats");
 	}
 
 	override onWillDisappear(ev: WillDisappearEvent<SessionStatsSettings>): void | Promise<void> {
@@ -172,7 +173,7 @@ export class SessionStats extends SingletonAction<SessionStatsSettings> {
 		this.resetSession(actionId);
 		const a = this.actions.find((x) => x.id === actionId);
 		if (a?.isKey()) {
-			await a.setTitle("Session\nReset!");
+			await showText(a, "Session\nReset!");
 			await a.showOk();
 		}
 		await this.updateAll();
@@ -219,8 +220,7 @@ export class SessionStats extends SingletonAction<SessionStatsSettings> {
 						winrate_bar: { value: 0 },
 					});
 				} else {
-					await a.setImage("");
-					await a.setTitle("Session\nOffline");
+					await showText(a, "Session\nOffline");
 				}
 			}
 			return;
@@ -237,8 +237,7 @@ export class SessionStats extends SingletonAction<SessionStatsSettings> {
 				if (a.isDial()) {
 					await a.setFeedback({ title: "Session Stats", record_text: "", lp_text: "No Data", streak_text: "", winrate_bar: { value: 0 } });
 				} else {
-					await a.setImage("");
-					await a.setTitle("Session\nNo Data");
+					await showText(a, "Session\nNo Data");
 				}
 			}
 			return;
@@ -257,8 +256,7 @@ export class SessionStats extends SingletonAction<SessionStatsSettings> {
 				if (a.isDial()) {
 					await a.setFeedback({ title: qLabel, record_text: "", lp_text: "Unranked", streak_text: "", winrate_bar: { value: 0 } });
 				} else {
-					await a.setImage("");
-					await a.setTitle(`${qLabel}\nUnranked`);
+					await showText(a, `${qLabel}\nUnranked`);
 				}
 				continue;
 			}
@@ -334,17 +332,13 @@ export class SessionStats extends SingletonAction<SessionStatsSettings> {
 					champ_text: tilted ? { value: "Take a break?", color: RED } : { value: champLine, color: "#AAAAAA" },
 				});
 			} else {
-				if (rankIcon) await a.setImage(rankIcon);
-				const lines: string[] = [];
-				if (totalGames > 0) {
-					lines.push(`${sessionWins}W ${sessionLosses}L`);
-				} else {
-					lines.push("No games");
-				}
-				lines.push(lpStr);
-				if (streakStr) lines.push(streakStr);
-				if (tilted) lines.push("Break?");
-				await a.setTitle(lines.join("\n"));
+				await showKey(a, textKey({
+					head: "SESSION",
+					main: lpStr,
+					sub: tilted ? `${-streak}L · Break?` : totalGames > 0 ? `${sessionWins}W ${sessionLosses}L` : "No games",
+					subColor: tilted ? KEY.caution : undefined,
+					color: lpDelta > 0 ? KEY.good : lpDelta < 0 ? KEY.bad : KEY.quiet,
+				}));
 			}
 		}
 	}

@@ -21,7 +21,7 @@ export const CLIENT_STUBS = {
   getChampSelectSession: async () => globalThis.__client.session,
   getRunePages: async () => [{ id: 1, name: "LoL Companion", isEditable: true, isDeletable: true }],
   updateRunePage: async (id, page) => { globalThis.__client.applied.push(page.selectedPerkIds[0]); return true; },
-  setSummonerSpells: async (a, b) => { globalThis.__client.spells.push([a, b]); return true; },
+  setSummonerSpells: async (a, b) => { globalThis.__client.spells.push([a, b]); return !globalThis.__client.noSpells; },
 };`,
   "game-mode": "export const gameMode = { isARAM: () => globalThis.__client.mode === 'ARAM', isArena: () => globalThis.__client.mode === 'CHERRY' };",
   "lol-icons": `export const getChampionIcon = async (a) => "icon:" + a; export const prefetchChampionIcons = () => {};
@@ -36,7 +36,7 @@ export const SHARES = new Map([
 ]);
 
 export function reset() {
-  Object.assign(client, { connected: true, phase: "ChampSelect", mode: "CLASSIC", session: draft(), applied: [], spells: [] });
+  Object.assign(client, { connected: true, phase: "ChampSelect", mode: "CLASSIC", session: draft(), applied: [], spells: [], noSpells: false });
   globalThis.__sd.store = {};
   globalThis.__sd.logs.length = 0;
   globalThis.__sd.listener?.({ settings: {} });
@@ -67,8 +67,20 @@ export function draft({ position = "", champion = "", intent = "", locked = fals
 const text = (v) => (v && typeof v === "object" ? v.value : v);
 
 /** A key or a dial that keeps what it shows. */
+/** The texts of a drawn key, one per line (the corner badge comes first). */
+export function wordsOf(image) {
+  if (!String(image).startsWith("data:image/svg+xml;base64,")) return "";
+  const svg = Buffer.from(image.split(",")[1], "base64").toString();
+  const plain = (t) => t.replace(/<[^>]+>/g, "").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&amp;/g, "&");
+  return [...svg.matchAll(/<text[^>]*>([\s\S]*?)<\/text>/g)].map((m) => plain(m[1])).join("\n");
+}
+/** The pictures of a drawn key. */
+export const picturesOf = (image) => [...Buffer.from(String(image).split(",")[1] ?? "", "base64").toString().matchAll(/<image href="([^"]*)"/g)].map((m) => m[1]);
+
 export function surface(kind, id, settings = {}) {
   const shown = { title: "", image: "" };
+  // What a key says, written as a title or drawn
+  Object.defineProperty(shown, "text", { get: () => [shown.title, wordsOf(shown.image)].filter(Boolean).join("\n") });
   return {
     id, shown, settings,
     isKey: () => kind === "key", isDial: () => kind === "dial",
@@ -78,7 +90,7 @@ export function surface(kind, id, settings = {}) {
     setFeedback: async (f) => { for (const [k, v] of Object.entries(f)) shown[k] = text(v); },
     setFeedbackLayout: async () => {}, showOk: async () => {}, showAlert: async () => { shown.alert = true; },
     /** Everything written on it, in one string */
-    all: () => Object.entries(shown).filter(([k]) => k !== "image").map(([, v]) => v).join(" | "),
+    all: () => Object.entries(shown).filter(([k]) => k !== "image").map(([, v]) => v).concat(shown.text).join(" | "),
   };
 }
 
