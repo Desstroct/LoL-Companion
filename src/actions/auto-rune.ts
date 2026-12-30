@@ -539,15 +539,20 @@ export class AutoRune extends SingletonAction<AutoRuneSettings> {
 				spell2_icon: spell2Icon ?? "",
 			});
 		} else {
-			// "✓ RUNES": the page is in, the summoner spells are not
-			const head = rune.thin ? `${state.applied ? "✓ " : ""}LOW DATA` : fullyApplied ? "✓ APPLIED" : state.applied ? "✓ RUNES" : `${applies === "Auto" ? "AUTO" : "TAP"}${lane ? ` · ${LANE_LABEL[lane]}` : ""}`; // manual or unsure of the lane: a tap applies
+			// "RUNES": the page is in, the summoner spells are not. Before that, the lane says whose runes a tap applies.
+			// A hold switches the page: say when it is not the usual one
+			const best = rune.source === "highest_wr" && !rune.identical;
 			await showKey(a, photoKey({
-				art: [keystoneImg],
-				head,
-				main: KEYSTONE_SHORT[keystoneId] ?? rune.keystoneName,
-				color: rune.thin ? KEY.caution : state.applied ? KEY.good : applies === "Tap" ? KEY.caution : KEY.info,
-				// A hold switches the page: say when it is not the usual one
-				badge: rune.source === "highest_wr" && !rune.identical ? { text: "BEST", color: KEY.even } : undefined,
+				art: keystoneImg,
+				kind: "rune",
+				dim: !state.applied && !rune.thin, // the picture alone says which rune it is when the name gives way to the warning
+				big: !state.applied && lane ? LANE_LABEL[lane] : undefined,
+				sign: state.applied ? "check" : "tap",
+				word: fullyApplied ? "DONE" : state.applied ? "RUNES" : applies === "Auto" ? "AUTO" : "TAP", // manual or unsure of the lane: a tap applies
+				color: fullyApplied ? KEY.quiet : state.applied || applies !== "Auto" ? KEY.caution : KEY.even,
+				name: rune.thin ? "Low data" : KEYSTONE_SHORT[keystoneId] ?? rune.keystoneName,
+				nameColor: rune.thin ? KEY.caution : undefined,
+				aside: best ? { text: "BEST", color: KEY.quiet } : undefined,
 			}));
 		}
 	}

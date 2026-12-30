@@ -9,12 +9,15 @@ import {
 } from "@elgato/streamdeck";
 import streamDeck from "@elgato/streamdeck";
 import { lcuConnector } from "../services/lcu-connector";
-import { showKey, showText, textKey } from "../services/key-image";
+import { KEY, showKey, showText, textKey } from "../services/key-image";
 import { playerProfile } from "../services/player-profile";
 import { laneRecords } from "../services/lane-records";
 import { numPref } from "../services/prefs";
 import { gameMode } from "../services/game-mode";
 import { brake, FREE_PHASES, lossesInARow, type CoachInsight } from "../services/insights";
+
+/** Colours of the insights (dial) to the ones of the keys. */
+const KEY_COLOR: Record<string, string> = { "#2ECC71": KEY.good, "#E74C3C": KEY.bad, "#FF9F2E": KEY.caution, "#F1C40F": KEY.even };
 
 const logger = streamDeck.logger.createScope("CoachInsights");
 
@@ -164,7 +167,7 @@ export class CoachInsights extends SingletonAction {
 					page_text: `${idx + 1}/${insights.length}`,
 				});
 			} else {
-				await showKey(a, textKey({ ...ins.key, color: ins.color }));
+				await showKey(a, textKey({ ...ins.key, color: KEY_COLOR[ins.color] ?? KEY.quiet }));
 			}
 		}
 	}

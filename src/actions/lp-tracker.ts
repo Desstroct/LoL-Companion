@@ -307,10 +307,10 @@ export class LpTracker extends SingletonAction<LpTrackerSettings> {
 					queue_text: qLabel,
 				});
 			} else {
-				const change = deltaStr.startsWith("+") ? KEY.good : deltaStr.startsWith("-") ? KEY.bad : KEY.gold;
+				const change = deltaStr.startsWith("+") ? KEY.good : deltaStr.startsWith("-") ? KEY.bad : KEY.quiet;
 				await showKey(a, photoKey({
-					art: [emblemIcon], whole: true, head: `${tierLabel} ${div}`, main: `${lp} LP`, color: change,
-					badge: change === KEY.gold ? undefined : { text: deltaStr.replace(" LP", ""), color: change },
+					art: emblemIcon, kind: "emblem", big: String(lp), word: "LP", color: change, wordColor: KEY.quiet, name: `${tierLabel} ${div}`.trim(),
+					aside: change === KEY.quiet ? undefined : { text: deltaStr.replace(" LP", ""), color: change },
 				}));
 			}
 		}

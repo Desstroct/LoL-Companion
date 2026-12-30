@@ -49,8 +49,8 @@ test("Lane Intel gives the respawn time without telling to push, and one step of
   };
   const [dial, key] = await show({ isDead: true, respawnTimer: 19.4 });
   assert.equal(dial.spike_text.value, "💀 Foe dead 20s");
-  assert.equal(key.key, "9v9\nFOE DEAD\n20s");
-  assert.equal((await show({ level: 10 }))[1].key, "9v10\nEVEN\n0g");
+  assert.equal(key.key, "20s\nDEAD\nYorick");
+  assert.equal((await show({ level: 10 }))[1].key, "0g\nEVEN\nLv 9 v 10");
   const lane = async (foe, mine = {}) => {
     globalThis.__actions = [surface(false)];
     globalThis.__game = { events: { Events: [] }, allPlayers: [player("ORDER", "Shaco", mine), player("CHAOS", "Yorick", foe)] };
@@ -59,11 +59,11 @@ test("Lane Intel gives the respawn time without telling to push, and one step of
   };
   const item = (price) => ({ items: [{ itemID: 1, price, count: 1 }] });
   const farm = (creepScore) => ({ scores: { kills: 0, deaths: 0, assists: 0, creepScore, wardScore: 0 } });
-  assert.equal(await lane(item(650)), "9v9\nBEHIND\n-650g");
-  assert.equal(await lane({}, item(1300)), "9v9\nAHEAD\n+1.3k");
-  assert.equal(await lane(farm(80)), "9v9\nBEHIND\n-30 CS");
-  assert.equal(await lane(farm(80), item(1300)), "9v9\nEVEN\n+1.3k", "one says ahead, the other behind");
-  assert.equal(await lane({ level: 11 }), "9v11\nBEHIND\n0g");
+  assert.equal(await lane(item(650)), "-650g\nBEHIND\nLv 9 v 9");
+  assert.equal(await lane({}, item(1300)), "+1.3k\nAHEAD\nLv 9 v 9");
+  assert.equal(await lane(farm(80)), "-30 CS\nBEHIND\nLv 9 v 9");
+  assert.equal(await lane(farm(80), item(1300)), "+1.3k\nEVEN\nLv 9 v 9", "one says ahead, the other behind");
+  assert.equal(await lane({ level: 11 }), "0g\nBEHIND\nLv 9 v 11");
   const cs = async (creepScore) => (await show({ scores: { kills: 0, deaths: 0, assists: 0, creepScore, wardScore: 0 } }))[0].items_text;
   assert.deepEqual(await cs(60), { value: "CS -10 · Itm even", color: "#AAAAAA" });
   assert.equal((await cs(70)).color, "#E74C3C");
@@ -119,10 +119,10 @@ test("Session Stats suggests a break between games only, and survives a change o
   globalThis.__phase = "Lobby";
   await s.updateAll();
   assert.equal(dial.shown.champ_text.value, "Take a break?");
-  assert.equal(key.shown.key, "SESSION\n±0 LP\n3L · Break?");
+  assert.equal(key.shown.key, "BREAK?\n±0 LP\n3 losses");
 
   key.shown.key = "";
   s.onWillDisappear({ action: key });
   await s.updateAll();
-  assert.equal(key.shown.key, "SESSION\n±0 LP\n3L · Break?", "the session is not lost, and the key is drawn again");
+  assert.equal(key.shown.key, "BREAK?\n±0 LP\n3 losses", "the session is not lost, and the key is drawn again");
 });

@@ -209,16 +209,16 @@ export class LaneIntel extends SingletonAction {
 				const levels = myLevel - foeLevel;
 				const ahead = csDiff >= csGap || diff >= itemGap || levels >= 2;
 				const behind = csDiff <= -csGap || diff <= -itemGap || levels <= -2;
-				const [head, color] = enemy.isDead ? ["FOE DEAD", KEY.good]
+				const [word, color] = enemy.isDead ? ["DEAD", KEY.good]
 					: ahead && !behind ? ["AHEAD", KEY.good]
 					: behind && !ahead ? ["BEHIND", KEY.bad]
-					: ["EVEN", KEY.quiet];
-				const main = enemy.isDead ? `${Math.ceil(enemy.respawnTimer)}s`
+					: ["EVEN", KEY.even];
+				const big = enemy.isDead ? `${Math.ceil(enemy.respawnTimer)}s`
 					: Math.abs(diff) >= itemGap || csDiff === 0 ? `${diff > 0 ? "+" : diff < 0 ? "-" : ""}${formatGold(Math.abs(diff))}`
 					: `${csSign}${csDiff} CS`;
 				await showKey(a, photoKey({
-					art: [icon], head, main, color,
-					badge: { text: `${myLevel}v${foeLevel}`, color: levels > 0 ? KEY.good : levels < 0 ? KEY.bad : KEY.even },
+					art: icon, dim: enemy.isDead, big, word, color,
+					name: enemy.isDead ? enemy.championName : `Lv ${myLevel} v ${foeLevel}`,
 				}));
 			}
 		}

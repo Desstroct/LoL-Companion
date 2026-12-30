@@ -117,7 +117,7 @@ export class DeathTimer extends SingletonAction {
 						respawn_bar: { value: barValue, bar_fill_c: "#E74C3C" },
 					});
 				} else {
-					await showKey(a, photoKey({ art: [champIcon], head: canShop ? `SHOP ${goldStr}` : "DEAD", main: `${respawnSec}s`, color: canShop ? KEY.gold : KEY.bad }));
+					await showKey(a, photoKey({ art: champIcon, dim: true, big: `${respawnSec}s`, word: "DEAD", color: canShop ? KEY.caution : KEY.quiet, name: canShop ? `Shop ${goldStr}` : me.championName }));
 				}
 			}
 		} else {
@@ -134,7 +134,7 @@ export class DeathTimer extends SingletonAction {
 						respawn_bar: { value: 100, bar_fill_c: "#2ECC71" },
 					});
 				} else {
-					await showKey(a, photoKey({ art: [champIcon], head: "ALIVE", main: `Lv ${me.level}`, color: wasJustDead ? KEY.good : KEY.quiet }));
+					await showKey(a, photoKey({ art: champIcon, sign: "check", word: "ALIVE", color: wasJustDead ? KEY.good : KEY.quiet, name: `Lv ${me.level}` }));
 				}
 			}
 		}

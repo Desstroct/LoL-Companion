@@ -333,11 +333,10 @@ export class SessionStats extends SingletonAction<SessionStatsSettings> {
 				});
 			} else {
 				await showKey(a, textKey({
-					head: "SESSION",
+					head: tilted ? "BREAK?" : "SESSION",
 					main: lpStr,
-					sub: tilted ? `${-streak}L · Break?` : totalGames > 0 ? `${sessionWins}W ${sessionLosses}L` : "No games",
-					subColor: tilted ? KEY.caution : undefined,
-					color: lpDelta > 0 ? KEY.good : lpDelta < 0 ? KEY.bad : KEY.quiet,
+					sub: tilted ? `${-streak} losses` : totalGames > 0 ? `${sessionWins}W ${sessionLosses}L` : "No games",
+					color: tilted ? KEY.caution : lpDelta > 0 ? KEY.good : lpDelta < 0 ? KEY.bad : KEY.quiet,
 				}));
 			}
 		}

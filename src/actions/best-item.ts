@@ -492,7 +492,7 @@ export class BestItem extends SingletonAction {
 						});
 					} else {
 						const icons = await Promise.all(startItems.slice(0, 3).map((id) => getItemIcon(id)));
-						await showKey(a, photoKey({ art: icons, head: thin ? "LOW DATA" : "START", main: formatGold(totalCost), color: thin ? KEY.caution : KEY.info }));
+						await showKey(a, photoKey({ art: icons[0], big: formatGold(totalCost), word: "START", color: KEY.even, ...(thin ? LOW_DATA : icons.length > 1 ? { small: icons } : { name: firstName }) }));
 					}
 				}
 				continue;
@@ -613,13 +613,13 @@ export class BestItem extends SingletonAction {
 			} else {
 				const slot = `${displayItemIdx + 1}/${build.length}`;
 				const part = isNextToBuy && !owned && !canAfford ? progress.component : null;
-				const said = owned ? { head: "OWNED", main: slot, color: KEY.good }
-					: !isNextToBuy ? { head: `ITEM ${slot}`, main: formatGold(itemCost), color: KEY.info }
-					: canAfford ? { head: "BUY NOW", main: formatGold(itemCost), color: KEY.good }
-					: part ? { head: "BUY NOW", main: formatGold(part.cost), color: KEY.info } // the component payable now, with its own picture
-					: { head: "NEED", main: formatNeed(itemCost - playerGold), color: KEY.gold };
-				const art = part ? await getItemIcon(part.id) : itemIcon;
-				await showKey(a, photoKey({ art: [art], ...said, ...(thin ? { head: "LOW DATA", color: KEY.caution } : {}) }));
+				// The part payable now is the big picture, the item it leads to the small one
+				const said = owned ? { sign: "check" as const, word: "OWNED", color: KEY.quiet, name: itemName }
+					: !isNextToBuy ? { big: formatGold(itemCost), word: slot, color: KEY.quiet, name: itemName }
+					: canAfford ? { big: formatGold(itemCost), word: "BUY", color: KEY.good, paid: 100 }
+					: part ? { big: formatGold(part.cost), word: "PART", color: KEY.good, paid: goldProgress, goal: itemIcon }
+					: { big: formatNeed(itemCost - playerGold), word: "NEED", color: KEY.quiet, paid: goldProgress, dim: true };
+				await showKey(a, photoKey({ art: part ? await getItemIcon(part.id) : itemIcon, ...said, ...(thin ? { ...LOW_DATA, paid: undefined } : {}) }));
 			}
 		}
 	}
@@ -634,6 +634,9 @@ export class BestItem extends SingletonAction {
 }
 
 // ── Helpers ──
+
+/** Bottom line of a key when the build rests on too few games. */
+const LOW_DATA = { name: "Low data", nameColor: KEY.caution };
 
 /**
  * Count AP vs AD items across the enemy team to detect their damage type.

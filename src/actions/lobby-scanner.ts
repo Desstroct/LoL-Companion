@@ -351,7 +351,7 @@ export class LobbyScannerAction extends SingletonAction<LobbyScannerSettings> {
 					const prevDiv = solo.previousSeasonHighestDivision ?? "";
 					rankStr = `Prev ${prevTier} ${prevDiv}`;
 					keyRank = `${prevTier} ${prevDiv}`;
-					rankFrom = "LAST RANK";
+					rankFrom = "LAST";
 					isPrevSeason = true;
 				}
 				// Fallback: check Flex queue
@@ -366,7 +366,7 @@ export class LobbyScannerAction extends SingletonAction<LobbyScannerSettings> {
 							: 0;
 						rankStr = `Flex ${tier} ${div}`;
 						keyRank = `${tier} ${div}`;
-						rankFrom = `FLEX ${wrPct}%`;
+						rankFrom = "FLEX";
 					}
 				}
 			}
@@ -411,7 +411,7 @@ export class LobbyScannerAction extends SingletonAction<LobbyScannerSettings> {
 			} else {
 				// Master and above have no division
 				const main = keyRank ? keyRank.replace(/^(Master|Grandmaster|Challenger) .*/, "$1").trim() : champName;
-				await showKey(a, photoKey({ art: [champIcon], head: !keyRank ? pos : rankFrom || `${wrPct}% · ${totalGames}g`, main, color: KEY.quiet }));
+				await showKey(a, photoKey({ art: champIcon, big: keyRank && rankFrom !== "LAST" ? `${wrPct}%` : undefined, word: !keyRank ? pos : rankFrom || `${totalGames}g`, color: KEY.quiet, name: main }));
 			}
 		}
 	}

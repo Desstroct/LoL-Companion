@@ -49,15 +49,15 @@ function verdict(p: RankedPick): { tag: string; percent: string; color: string }
 	return {
 		tag: p.hard ? "RISKY" : p.isNew ? "TRY" : "",
 		percent: `${wr.toFixed(0)}%`,
-		color: p.hard ? KEY.caution : p.isNew ? KEY.info : wr < 49 ? KEY.bad : wr >= 51 ? KEY.good : KEY.even,
+		color: p.hard ? KEY.caution : p.isNew ? KEY.even : wr < 49 ? KEY.bad : wr >= 51 ? KEY.good : KEY.even,
 	};
 }
 
 /** The key says what to do with the champion: play it (yours), try it (not yours), or beware. */
 function pickKey(p: RankedPick, icon: string | null): string {
 	const { percent } = verdict(p);
-	const [word, color] = p.hard ? ["RISKY", KEY.caution] : !p.comfort ? ["TRY", KEY.info] : ["PICK", measured(p) < 49 ? KEY.caution : KEY.good];
-	return photoKey({ art: [icon], head: `${word} ${percent}`, main: p.name, color });
+	const [word, color] = p.hard ? ["RISKY", KEY.caution] : !p.comfort ? ["TRY", KEY.even] : ["PICK", measured(p) < 49 ? KEY.caution : KEY.good];
+	return photoKey({ art: icon, big: percent, word, color, name: p.name });
 }
 
 /** Champions of yours a ban is chosen for, before you declare one. */
@@ -549,7 +549,7 @@ export class SmartPick extends SingletonAction<SmartPickSettings> {
 				const icon = await getChampionIcon(top.alias);
 				if (state.wanted !== hash) return;
 				// The figures are on the dial: a key only has to say who
-				await showKey(a, photoKey({ art: [icon], head: "BAN", main: top.name, color: KEY.bad }));
+				await showKey(a, photoKey({ art: icon, sign: "ban", word: "BAN", color: KEY.bad, name: top.name }));
 			}
 		} catch (e) {
 			logger.error(`Ban advice error: ${e}`);

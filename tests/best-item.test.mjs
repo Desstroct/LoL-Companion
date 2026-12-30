@@ -183,18 +183,18 @@ test("the key says what to do now: buy, buy a part, or how much is missing", asy
     return [k.shown.text, picturesOf(k.shown.image)];
   };
   const full = cost(firstId);
-  assert.deepEqual(await key({ mine: [DORAN], gold: full }), [`BUY NOW\n${(Math.floor(full / 100) / 10).toFixed(1)}k`, [`icon:${firstId}`]]);
+  assert.deepEqual(await key({ mine: [DORAN], gold: full }), [`${(Math.floor(full / 100) / 10).toFixed(1)}k\nBUY`, [`icon:${firstId}`]]);
   // The recorded items have no recipe: give this one a 1300 gold part
   globalThis.__parts = {
     [firstId]: { ...items[firstId], from: ["900001"], gold: { ...items[firstId].gold, base: full - 1300 } },
     900001: { name: "Part", tags: [], gold: { total: 1300, base: 1300, purchasable: true } },
   };
-  assert.deepEqual(await key({ mine: [DORAN], gold: 1350 }), ["BUY NOW\n1.3k", ["icon:900001"]], "the part to buy, with its own picture");
-  assert.match((await key({ mine: [DORAN], gold: 1200 }))[0], /^NEED\n/);
+  assert.deepEqual(await key({ mine: [DORAN], gold: 1350 }), ["1.3k\nPART", ["icon:900001", `icon:${firstId}`]], "the part to buy, and the item it leads to");
+  assert.match((await key({ mine: [DORAN], gold: 1200 }))[0], /\nNEED$/);
   globalThis.__parts = undefined;
-  assert.match((await key({ mine: [DORAN], gold: 10 }))[0], /^NEED\n\d\.\dk$/);
-  assert.match((await key({ mine: [DORAN], gold: full, thin: true }))[0], /^LOW DATA\n/);
-  assert.deepEqual(await key({}), [`START\n${cost(DORAN)}g`, [`icon:${DORAN}`]]);
+  assert.match((await key({ mine: [DORAN], gold: 10 }))[0], /^\d\.\dk\nNEED$/);
+  assert.match((await key({ mine: [DORAN], gold: full, thin: true }))[0], /\nBUY\nLow data$/);
+  assert.deepEqual(await key({}), [`${cost(DORAN)}g\nSTART\nDoran's Blade`, [`icon:${DORAN}`]]);
   assert.match((await key({ mine: FIXED }))[0], /^BUILD\nDONE\n/);
 });
 

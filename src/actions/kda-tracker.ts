@@ -6,7 +6,7 @@ import {
 } from "@elgato/streamdeck";
 import streamDeck from "@elgato/streamdeck";
 import { gameClient } from "../services/game-client";
-import { KEY, photoKey, showKey, showText } from "../services/key-image";
+import { KEY, textKey, showKey, showText } from "../services/key-image";
 import { getChampionIconByName } from "../services/lol-icons";
 import { numPref } from "../services/prefs";
 import { formatGold } from "../services/gold";
@@ -145,7 +145,7 @@ export class KdaTracker extends SingletonAction {
 				});
 			} else {
 				const color = csColor === "#2ECC71" ? KEY.good : csColor === "#E74C3C" ? KEY.bad : KEY.quiet;
-				await showKey(a, photoKey({ art: [champIcon], head: `${creepScore} CS`, main: kdaLine, color }));
+				await showKey(a, textKey({ head: "KDA", main: kdaLine, sub: `${creepScore} CS`, color }));
 			}
 		}
 	}

@@ -416,10 +416,10 @@ export class SkillOrder extends SingletonAction<SkillOrderSettings> {
 		} else {
 			const orderData = state.fullOrder[state.selectedIndex] ?? null;
 			if (state.detailView && orderData) return showKey(a, this.composeGrid(orderData, state.currentLevel));
-			const order = prio.order.split("").join(" › ");
+			const order = prio.order.split("").join(" ");
 			await showKey(a, state.nextSkill
-				? textKey({ head: "LEVEL UP", main: state.nextSkill, sub: order, color: KEY.info })
-				: textKey({ head: stale ? "OLD DATA" : "MAX ORDER", main: order, sub: stale ?? (prio.winRate > 0 ? `${prio.winRate.toFixed(0)}% WR` : ""), color: stale ? KEY.caution : KEY.info }));
+				? textKey({ head: "NEXT", main: state.nextSkill, sub: "", letters: prio.order.split(""), color: KEY.even })
+				: textKey({ head: stale ? "OLD DATA" : "MAX ORDER", main: order, sub: stale ?? (prio.winRate > 0 ? `${prio.winRate.toFixed(0)}% WR` : ""), color: stale ? KEY.caution : KEY.quiet }));
 		}
 	}
 
