@@ -82,7 +82,11 @@ export class GameClient {
 
 		const data = await this.request<GameClientAllData>("/liveclientdata/allgamedata");
 		if (data) {
-			this.cachedData = withFullPrices(data, (id) => dataDragon.getItem(id)?.gold?.total);
+			this.cachedData = withFullPrices(
+				data,
+				(id) => dataDragon.getItem(id)?.gold?.total,
+				(id) => dataDragon.getItem(id)?.tags?.includes("Boots") ?? false,
+			);
 			this.lastFetchTime = now;
 		} else {
 			this.cachedData = null;

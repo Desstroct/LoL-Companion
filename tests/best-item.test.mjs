@@ -32,16 +32,16 @@ const player = (championName, team, owned = [], o = {}) => ({
   scores: { kills: 0, deaths: 0, assists: 0, creepScore: 0, ...o },
 });
 /** Poll once on a game and return the dial content. */
-async function show({ thin = false, mine = [], gold = 0, enemies = [], runes = [], bootsShare = { [GREAVES]: 0.9, [STEELCAPS]: 0.1 }, style = "ad" }) {
+async function show({ thin = false, mine = [], gold = 0, enemies = [], runes = [], bootsShare = { [GREAVES]: 0.9, [STEELCAPS]: 0.1 }, style = "ad", time = 600, action = new BestItem() }) {
   const shown = {};
   globalThis.__actions = [{ id: "d", isDial: () => true, isKey: () => false, setFeedback: async (f) => Object.assign(shown, f) }];
   globalThis.__build = { startingItems: [itemId("Doran's Blade")], fullBuild: FIXED, paths, style, boots: bootsShare, thin };
   globalThis.__game = {
     allPlayers: [player("Jinx", "ORDER", mine), ...enemies],
     activePlayer: { currentGold: gold, fullRunes: { generalRunes: runes.map((id) => ({ id })), primaryRuneTree: { id: 8000 }, secondaryRuneTree: { id: 8300 } } },
-    gameData: { gameTime: 900 }, events: { Events: [] },
+    gameData: { gameTime: time }, events: { Events: [] },
   };
-  await new BestItem().updateAll();
+  await action.updateAll();
   return { ...shown, title: shown.title?.value ?? shown.title };
 }
 const cost = (id) => items[id].gold.total;
@@ -229,7 +229,7 @@ test("bot lane: the boots have their own slot, six items besides them", async ()
   assert.match((await show({ mine: [DORAN] })).title, /^NEXT \d\/7/);
   assert.notEqual((await show({ mine: [...others.slice(0, 5), GREAVES] })).item_name, "Complete!", "five items and the boots");
   assert.equal((await show({ mine: [...others, GREAVES] })).item_name, "Complete!");
-  assert.equal((await show({ mine: others })).item_name, items[GREAVES].name, "six items, the boots are missing");
+  assert.equal((await show({ mine: others })).item_name, "Complete!", "no boots in the list proves nothing");
   // The whole usual build: a sixth item follows, a new one that is not boots
   const sixth = (await show({ mine: FIXED })).item_name;
   const id = Number(Object.keys(items).find((k) => items[k].name === sixth));
@@ -249,4 +249,21 @@ test("elsewhere the boots take one of the six slots", async () => {
   assert.match((await mid([DORAN])).title.value, /^NEXT \d\/6/);
   assert.equal((await mid([...others.slice(0, 5), GREAVES])).item_name, "Complete!");
   assert.notEqual((await mid([...others.slice(0, 4), GREAVES])).item_name, "Complete!");
+});
+
+test("bot lane: boots gone to the quest slot are not proposed again", async () => {
+  const mine = [DORAN, FIXED[0]];
+  assert.equal((await show({ mine })).item_name, items[GREAVES].name, "before the quest, boots are advised");
+  const action = new BestItem();
+  await show({ mine: [...mine, GREAVES], action });
+  const after = await show({ mine, action });
+  const same = await show({ mine: [...mine, GREAVES] });
+  assert.equal(after.item_name, same.item_name, "same advice as with the boots in the list");
+  assert.ok(!boots(Number(Object.keys(items).find((k) => items[k].name === after.item_name))));
+  // The plugin restarted during the game: nothing was seen, but the quest is over
+  assert.equal((await show({ mine, time: 800 })).item_name, same.item_name);
+  // Next game: forgotten
+  globalThis.__game = null;
+  await action.updateAll();
+  assert.equal((await show({ mine, action })).item_name, items[GREAVES].name);
 });

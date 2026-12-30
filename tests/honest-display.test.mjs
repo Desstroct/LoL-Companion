@@ -28,7 +28,7 @@ test("gold is short, whole and never rounded up", async () => {
 test("item prices of the live game are replaced by the full ones", async () => {
   const { withFullPrices } = await loadTs("src/services/gold.ts");
   const data = { allPlayers: [{ items: [{ itemID: 3006, price: 300, count: 1 }, { itemID: 999999, price: 42, count: 1 }] }, {}] };
-  const out = withFullPrices(data, (id) => ({ 3006: 1100 })[id]);
+  const out = withFullPrices(data, (id) => ({ 3006: 1100 })[id], () => false);
   assert.deepEqual(out.allPlayers.map((p) => p.items.map((i) => i.price)), [[1100, 42], []]);
   assert.equal(data.allPlayers[0].items[0].price, 300, "the payload itself is left alone");
 });
@@ -125,4 +125,12 @@ test("Session Stats suggests a break between games only, and survives a change o
   s.onWillDisappear({ action: key });
   await s.updateAll();
   assert.equal(key.shown.key, "BREAK?\n±0 LP\n3 losses", "the session is not lost, and the key is drawn again");
+});
+
+test("the boots of bot laners count for nothing: the quest hides those of one of them", async () => {
+  const { withFullPrices } = await loadTs("src/services/gold.ts");
+  const p = (position, ...ids) => ({ position, items: ids.map((itemID) => ({ itemID, count: 1, price: 1 })) });
+  const value = (x) => x.items.reduce((s, i) => s + i.price, 0);
+  const out = withFullPrices({ allPlayers: [p("BOTTOM", 3031, 3006), p("BOTTOM", 3031), p("TOP", 3031, 3006)] }, (id) => ({ 3006: 1100, 3031: 3500 })[id], (id) => id === "3006");
+  assert.deepEqual(out.allPlayers.map(value), [3500, 3500, 4600]);
 });

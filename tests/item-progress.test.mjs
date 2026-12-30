@@ -71,3 +71,17 @@ test("the item mostly paid for is finished before another one is started", () =>
   assert.deepEqual(order([30, 20], [12, 12, 10, 11]), [30, 20], "already first");
   assert.deepEqual(order([20, 30], [10, 11], [20]), [20, 30], "an owned item is never moved");
 });
+
+test("quest boots: hidden once they vanish late enough, or when the quest is surely over", async () => {
+  const { QuestBoots } = await loadTs("src/services/item-progress.ts");
+  const b = new QuestBoots();
+  assert.equal(b.hidden(false, 300), false, "none bought yet");
+  assert.equal(b.hidden(true, 310), false);
+  assert.equal(b.hidden(false, 320), false, "the purchase was undone");
+  assert.equal(b.hidden(false, 500), false, "and is forgotten");
+  assert.equal(b.hidden(true, 510), false);
+  assert.equal(b.hidden(false, 600), true, "the quest took them");
+  assert.equal(b.hidden(true, 1500), false, "in the list: nothing to guess");
+  assert.equal(new QuestBoots().hidden(false, 700), false);
+  assert.equal(new QuestBoots().hidden(false, 720), true, "nothing seen, but too late to know");
+});

@@ -27,7 +27,7 @@ import { COMPLETED_COST, suggest, placeItem, NEED_TAG, type Suggestion } from ".
 import { boughtAs, exclusive, withoutExclusive, wrongStyle } from "../services/item-rules";
 import { itemLookups, readEnemyNeeds } from "../services/enemy-needs";
 import { championStats } from "../services/champion-stats";
-import { countItems, itemProgress, startedFirst, type ItemInfoOf } from "../services/item-progress";
+import { countItems, itemProgress, startedFirst, QuestBoots, type ItemInfoOf } from "../services/item-progress";
 import { detectBuildStyle } from "../services/build-style";
 import { decideLane, laneMemory, toLane, LaneLog } from "../services/my-lane";
 import { openDial, showDial } from "../services/dial-image";
@@ -76,6 +76,7 @@ export class BestItem extends SingletonAction {
 	private buildRequest = "";
 	private pollCount = 0;
 	private laneLog = new LaneLog((line) => logger.info(line));
+	private readonly questBoots = new QuestBoots();
 	/** Cooldown after a failed build fetch (stop infinite retry spam) */
 	private buildFailedUntil = 0;
 	/** How the game is going; kept between polls for the hysteresis */
@@ -224,6 +225,7 @@ export class BestItem extends SingletonAction {
 			// Reset state for next game
 			this.buildFailedUntil = 0;
 			this.laneLog.clear();
+			this.questBoots.reset();
 			this.gameState = "even";
 			for (const s of this.actionStates.values()) {
 				if (s.currentChampion) {
@@ -303,6 +305,11 @@ export class BestItem extends SingletonAction {
 		// fall back to item-only detection instead of crashing the poll loop
 		const fullRunes = allData.activePlayer.fullRunes;
 		const myItems = me.items.map((i) => ({ ...i, itemID: boughtAs(i.itemID) }));
+		// Once per poll, not per key: it remembers what it saw
+		const bootsHidden = lane === "bottom" && this.questBoots.hidden(
+			myItems.some((i) => dataDragon.getItem(String(i.itemID))?.tags.includes("Boots")),
+			allData.gameData.gameTime,
+		);
 		const { style: detectedStyle, weak: weakStyle } = detectBuildStyle(
 			myItems,
 			fullRunes?.primaryRuneTree?.id ?? 0,
@@ -411,7 +418,10 @@ export class BestItem extends SingletonAction {
 			// ── Determine which item to display ──
 			// The style the build really follows (a rune guess can be refused, see build-style.ts)
 			const style = state.currentBuild.style ?? null;
+			// The bot lane quest moves the boots to a slot of their own: six items besides them
+			const bootsApart = lane === "bottom";
 			const playerItemIds = new Set(myItems.map((i) => i.itemID));
+			if (bootsHidden) for (const id of state.currentBuild.fullBuild) if (dataDragon.isBootsItem(id)) playerItemIds.add(id);
 			const playerGold = allData.activePlayer.currentGold;
 
 			// Adapt boots to enemy damage type when player hasn't bought boots yet
@@ -423,8 +433,6 @@ export class BestItem extends SingletonAction {
 				(id) => isItemOwned(id, playerItemIds),
 				spareItems(state.currentBuild, style),
 			);
-			// The bot lane quest moves the boots to a slot of their own: six items besides them
-			const bootsApart = lane === "bottom";
 			const rawBuild = bootsApart ? withSixthItem(usual, state.currentBuild, style, [...playerItemIds]) : usual;
 			const planShare = new Map((plan?.steps ?? []).map((s) => [s.item, s.share] as const));
 			const playerHasBoots = [...playerItemIds].some((id) => getTier2Boots().has(id));
@@ -525,9 +533,7 @@ export class BestItem extends SingletonAction {
 				let nextIdx = this.findNextItemIndex(build, playerItemIds, waitsForBoots);
 				if (nextIdx === -1 && waitsForBoots) nextIdx = this.findNextItemIndex(build, playerItemIds, false);
 
-				if (finishedCount(myItems, bootsApart) >= INVENTORY_SLOTS) {
-					nextIdx = bootsApart ? build.findIndex((id) => dataDragon.isBootsItem(id) && !isItemOwned(id, playerItemIds)) : -1;
-				}
+				if (finishedCount(myItems, bootsApart) >= INVENTORY_SLOTS) nextIdx = -1;
 
 				if (nextIdx === -1) {
 					// Full build complete!

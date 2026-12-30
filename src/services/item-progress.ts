@@ -29,6 +29,30 @@ export function countItems(items: { itemID: number; count?: number }[]): Map<num
 	return out;
 }
 
+/** The bot lane quest cannot be over before this, and is over for nearly everyone after that (seconds). */
+const QUEST_EARLIEST = 8 * 60;
+const QUEST_USUAL = 12 * 60;
+
+/**
+ * Once the bot lane quest is over, the boots go to a slot the live game does not report: over a whole real game
+ * (patch 16.24) neither bot laner ever had boots in the list, both ended with some. Their absence then proves
+ * nothing, so they are no longer advised: rather nothing than boots already bought.
+ */
+export class QuestBoots {
+	private seen = false;
+
+	reset(): void {
+		this.seen = false;
+	}
+
+	/** True when the boots may be in the quest slot. `visible`: some boots, even basic, are in the inventory. */
+	hidden(visible: boolean, gameTime: number): boolean {
+		if (visible) this.seen = true;
+		else if (gameTime < QUEST_EARLIEST) this.seen = false; // sold, or the purchase undone
+		return !visible && (this.seen || gameTime >= QUEST_USUAL);
+	}
+}
+
 export interface Progress {
 	/** Gold still needed to finish the item */
 	remaining: number;

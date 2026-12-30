@@ -15,13 +15,23 @@ export function formatNeed(gold: number): string {
  * The live game gives the COMBINE cost of an item as its price (Berserker's Greaves: 300, not 1100; seen
  * in a real game, patch 16.24). Replace it by the full price, so that a finished item is not worth less
  * than its components. An item we do not know keeps the price of the game.
+ *
+ * The boots of bot laners count for nothing: their quest takes them out of the list, so comparing one who
+ * finished it with one who did not was off by the price of the boots.
  */
-export function withFullPrices(data: GameClientAllData, totalOf: (itemId: string) => number | undefined): GameClientAllData {
+export function withFullPrices(
+	data: GameClientAllData,
+	totalOf: (itemId: string) => number | undefined,
+	isBoots: (itemId: string) => boolean,
+): GameClientAllData {
 	return {
 		...data,
 		allPlayers: data.allPlayers.map((p) => ({
 			...p,
-			items: (p.items ?? []).map((i) => ({ ...i, price: totalOf(String(i.itemID)) ?? i.price })),
+			items: (p.items ?? []).map((i) => {
+				const id = String(i.itemID);
+				return { ...i, price: p.position === "BOTTOM" && isBoots(id) ? 0 : totalOf(id) ?? i.price };
+			}),
 		})),
 	};
 }
