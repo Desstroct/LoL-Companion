@@ -49,6 +49,8 @@ export interface PickResult {
 	score: number;
 	details: string;
 	comfort?: boolean;
+	/** Too few games against this opponent: `counter` is the win rate in the lane */
+	noMatchup?: boolean;
 	counter: number;
 	synergy: number;
 	personal: number;

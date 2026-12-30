@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { loadTs, ROOT } from "./helpers/load.mjs";
-import { dataDragonStub } from "./helpers/stubs.mjs";
+import { champKey, dataDragonStub } from "./helpers/stubs.mjs";
 import { CLIENT_STUBS, SHARES, client, deferred, draft, logs, reset, setGlobal, settle, surface } from "./helpers/actions.mjs";
 
 // The whole action, polled on simulated drafts: what the key and the dial really show.
@@ -348,4 +348,60 @@ test("the log says once which lane is used and why, without names", async () => 
   await poll(draft({ position: "bottom" }));
   const lines = logs("SmartPick").filter((m) => /^Lane/.test(m));
   assert.deepEqual(lines, ["Lane: middle (settings)", "Lane: bottom (assigned)"]);
+});
+
+// ── Your champions first ──
+const scored = (name, score, own = false, counter = score) => ({ ...pick(name), score, counter, comfort: own });
+const MIXED = [scored("Kog'Maw", 55), scored("Twitch", 54), scored("Jinx", 52, true), scored("Ziggs", 51.5), scored("Ashe", 50, true)];
+const shown = () => [1, 2, 3].map((i) => dial.shown[`champ${i}_name`]);
+const hold = (action) => sp.longPress(action.id);
+
+test("your champions come first, then one other that scores better, marked NEW", async () => {
+  await appear();
+  stats.picks = async () => MIXED;
+  await poll(draft({ position: "bottom" }));
+  assert.match(key.shown.title, /★Jinx/);
+  assert.deepEqual(shown(), ["★Jinx", "★Ashe", "Kog'Maw"]);
+  assert.match(dial.shown.champ3_wr, /^NEW 55/);
+  assert.match(dial.shown.title, /Yours/);
+  await sp.onDialRotate({ action: dial, payload: { ticks: 5 } });
+  assert.deepEqual(shown(), ["★Jinx", "★Ashe", "Kog'Maw"], "nothing else to scroll to");
+});
+
+test("no outsider when yours is the best; the full list when none of yours is free", async () => {
+  await appear();
+  stats.picks = async () => [scored("Jinx", 53, true), scored("Twitch", 52)];
+  await poll(draft({ position: "bottom" }));
+  assert.deepEqual(shown(), ["★Jinx", "", ""]);
+  stats.picks = async () => MIXED;
+  await poll(draft({ position: "bottom", enemies: [["Jinx", ""], ["Ashe", ""]] }));
+  assert.deepEqual(shown(), ["Kog'Maw", "Twitch", "Ziggs"]);
+  assert.match(dial.shown.title, /Mix/, "and the title says so");
+});
+
+test("one of yours with too few games against this opponent is still proposed", async () => {
+  await appear();
+  stats.shares = async () => new Map([...SHARES, [champKey("Caitlyn"), { bottom: 1 }]]);
+  stats.picks = async (lane, enemies) => (enemies ? [scored("Twitch", 54), scored("Ziggs", 53), scored("Kog'Maw", 51)] : MIXED);
+  await poll(draft({ position: "bottom", enemies: [["Caitlyn", "bottom"]] }));
+  assert.match(key.shown.title, /★Jinx/);
+  setGlobal({ smartPickMode: "counter" });
+  await poll();
+  assert.deepEqual(shown(), ["Twitch", "Ziggs", "Kog'Maw"], "a lane win rate is no matchup");
+});
+
+test("the ranking chosen by a hold is kept for the next draft and for every key", async () => {
+  await appear();
+  stats.picks = async () => MIXED;
+  await poll(draft({ position: "bottom" }));
+  await hold(dial);
+  assert.deepEqual(shown(), ["Kog'Maw", "Twitch", "★Jinx"]);
+  assert.equal(globalThis.__sd.store.smartPickMode, "mix");
+  await poll();
+  assert.match(key.shown.title, /Kog'Maw/, "the key follows");
+  client.phase = "Lobby";
+  await poll();
+  client.phase = "ChampSelect";
+  await poll(draft({ position: "bottom" }));
+  assert.match(key.shown.title, /Kog'Maw/);
 });

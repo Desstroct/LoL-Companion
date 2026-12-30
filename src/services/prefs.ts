@@ -20,6 +20,8 @@ export interface Prefs {
 	autoAcceptEnabled?: boolean;
 	/** Role used by Smart Pick and Best Item when the client gives none ("auto" = none). */
 	smartPickRole?: string;
+	/** Ranking of Smart Pick: "yours" (default), "mix" or "counter". */
+	smartPickMode?: string;
 	/** Consecutive losses before Session Stats shows the tilt warning. */
 	tiltStreak?: number;
 	/** CS/min from which a laner's CS line is green / yellow. */

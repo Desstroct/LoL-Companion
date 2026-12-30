@@ -3,6 +3,7 @@ import { lcuApi } from "./lcu-api";
 import { gameMode } from "./game-mode";
 import { dataDragon } from "./data-dragon";
 import { DiskCache } from "./disk-cache";
+import { coachInsights, mergeGames, type CoachInsight, type PlayedGame } from "./insights";
 
 const logger = streamDeck.logger.createScope("PlayerProfile");
 
@@ -15,7 +16,7 @@ export interface PersonalBonus {
 	bonus: number;
 	/** Short label for the details line, e.g. "★+1.5" */
 	label: string;
-	/** True when the player demonstrably knows this champion */
+	/** One of the player's own champions: Smart Pick ranks them first (see isOwn) */
 	comfort: boolean;
 }
 
@@ -39,22 +40,15 @@ interface MatchEntry {
 	}>;
 }
 
-/** One coaching insight derived from the player's match history. */
-export interface CoachInsight {
-	/** Short category label, e.g. "FORM", "BEST CHAMP" */
-	label: string;
-	/** The insight itself, e.g. "7W 3L last 10" */
-	value: string;
-	/** Optional secondary line */
-	detail: string;
-	/** Display color (#hex) */
-	color: string;
-}
-
 interface ChampPersonal {
 	masteryPoints: number;
 	recentGames: number;
 	recentWins: number;
+}
+
+/** A champion the player really plays: 5 of the recent games, or solid mastery that is still in use. */
+function isOwn(d: ChampPersonal): boolean {
+	return d.recentGames >= 5 || (d.masteryPoints >= 50_000 && d.recentGames >= 1);
 }
 
 /** Per-game matchup record persisted to disk (games never change). */
@@ -90,6 +84,8 @@ export class PlayerProfile {
 	private version = 0;
 	private refreshPromise: Promise<void> | null = null;
 	/** gameId → matchup record; games are immutable so the TTL is long */
+	/** The player's games, kept beyond the ~60 the client lists; one entry per account */
+	private playedCache = new DiskCache<PlayedGame[]>("played-games.json", 10 * 365 * 24 * 60 * 60 * 1000, 20);
 	private gameCache = new DiskCache<GameRecord>("matchup-memory.json", 90 * 24 * 60 * 60 * 1000, 300);
 
 	/**
@@ -142,7 +138,7 @@ export class PlayerProfile {
 
 	/** Flush the matchup disk cache (call on shutdown). */
 	async flushCache(): Promise<void> {
-		await this.gameCache.flush();
+		await Promise.all([this.gameCache.flush(), this.playedCache.flush()]);
 	}
 
 	/** Nothing new can appear in the match history while a game is being played. */
@@ -209,11 +205,10 @@ export class PlayerProfile {
 
 		const srMatches = matches.filter((m) => SR_QUEUES.has(m.queueId));
 
-		// Matchup memory must be built before insights (NEMESIS/PREY use it)
 		this.enemyRecords = await this.buildEnemyRecords(srMatches, summoner.puuid);
 
 		this.bonusByKey = map;
-		this.insights = this.computeInsights(srMatches);
+		this.insights = await this.buildInsights(srMatches, summoner.puuid);
 		this.fetchedAt = Date.now();
 		this.version++;
 		logger.info(`Profile refreshed: ${map.size} champions, ${this.insights.length} insights, ${this.enemyRecords.size} enemy records (${matches.length} recent matches)`);
@@ -284,158 +279,16 @@ export class PlayerProfile {
 		return { win: meP.stats?.win === true, enemyChampionIds };
 	}
 
-	/**
-	 * Derive coaching insights from recent SR matches.
-	 * Each insight is skipped when the sample is too small to mean anything.
-	 */
-	private computeInsights(matches: MatchEntry[]): CoachInsight[] {
-		const GREEN = "#2ECC71", RED = "#E74C3C", YELLOW = "#F1C40F", GRAY = "#AAAAAA";
-		const out: CoachInsight[] = [];
-		if (matches.length === 0) return out;
-
-		// Chronological (oldest → newest) for sequential analysis
-		const chrono = [...matches].sort((a, b) => a.gameCreation - b.gameCreation);
-		const wins = chrono.filter((m) => m.participants?.[0]?.stats?.win).length;
-		const overallWr = Math.round((wins / chrono.length) * 100);
-
-		// ── 1. Recent form (last 10) ──
-		const last10 = chrono.slice(-10);
-		if (last10.length >= 5) {
-			const w = last10.filter((m) => m.participants?.[0]?.stats?.win).length;
-			const l = last10.length - w;
-			out.push({
-				label: "FORM",
-				value: `${w}W ${l}L`,
-				detail: `last ${last10.length} · ${overallWr}% overall`,
-				color: w > l ? GREEN : w < l ? RED : GRAY,
-			});
-		}
-
-		// ── 2/3. Best & worst champion (min 3 games) ──
-		const perChamp = new Map<number, { g: number; w: number }>();
-		for (const m of chrono) {
+	private async buildInsights(matches: MatchEntry[], puuid: string): Promise<CoachInsight[]> {
+		const listed = matches.flatMap((m): PlayedGame[] => {
 			const p = m.participants?.[0];
-			if (!p) continue;
-			const e = perChamp.get(p.championId) ?? { g: 0, w: 0 };
-			e.g++;
-			if (p.stats?.win) e.w++;
-			perChamp.set(p.championId, e);
-		}
-		const champStats = [...perChamp.entries()]
-			.filter(([, e]) => e.g >= 3)
-			.map(([cid, e]) => ({ cid, g: e.g, wr: Math.round((e.w / e.g) * 100) }));
-		if (champStats.length > 0) {
-			const best = champStats.reduce((a, b) => (b.wr > a.wr ? b : a));
-			const bestName = dataDragon.getChampionByKey(String(best.cid))?.name ?? `#${best.cid}`;
-			out.push({
-				label: "BEST CHAMP",
-				value: `${bestName} ${best.wr}%`,
-				detail: `${best.g} games`,
-				color: best.wr >= 55 ? GREEN : GRAY,
-			});
-			const worst = champStats.reduce((a, b) => (b.wr < a.wr ? b : a));
-			if (worst.cid !== best.cid && worst.wr <= 45) {
-				const worstName = dataDragon.getChampionByKey(String(worst.cid))?.name ?? `#${worst.cid}`;
-				out.push({
-					label: "STRUGGLING ON",
-					value: `${worstName} ${worst.wr}%`,
-					detail: `${worst.g} games — bench it?`,
-					color: RED,
-				});
-			}
-		}
-
-		// ── 4. Tilt factor: WR in the game right after a loss ──
-		let afterLossG = 0, afterLossW = 0;
-		for (let i = 1; i < chrono.length; i++) {
-			const prev = chrono[i - 1].participants?.[0]?.stats?.win;
-			const cur = chrono[i].participants?.[0]?.stats?.win;
-			if (prev === false && cur !== undefined) {
-				afterLossG++;
-				if (cur) afterLossW++;
-			}
-		}
-		if (afterLossG >= 5) {
-			const wrAfterLoss = Math.round((afterLossW / afterLossG) * 100);
-			const delta = wrAfterLoss - overallWr;
-			out.push({
-				label: "AFTER A LOSS",
-				value: `${wrAfterLoss}% WR`,
-				detail: delta <= -8 ? `${delta}% vs normal — pause after L` : `${delta >= 0 ? "+" : ""}${delta}% vs normal`,
-				color: delta <= -8 ? RED : delta >= 5 ? GREEN : GRAY,
-			});
-		}
-
-		// ── 5. Game length: do you win short or long games? ──
-		const short = chrono.filter((m) => m.gameDuration > 0 && m.gameDuration < 28 * 60);
-		const long = chrono.filter((m) => m.gameDuration >= 32 * 60);
-		if (short.length >= 5 && long.length >= 5) {
-			const shortWr = Math.round((short.filter((m) => m.participants?.[0]?.stats?.win).length / short.length) * 100);
-			const longWr = Math.round((long.filter((m) => m.participants?.[0]?.stats?.win).length / long.length) * 100);
-			const scaler = longWr > shortWr + 8;
-			const early = shortWr > longWr + 8;
-			out.push({
-				label: "GAME LENGTH",
-				value: `<28m ${shortWr}% · 32m+ ${longWr}%`,
-				detail: scaler ? "You scale — play for late" : early ? "Close games early" : "No strong pattern",
-				color: scaler || early ? YELLOW : GRAY,
-			});
-		}
-
-		// ── 5b. Matchup memory: nemesis & prey (min 4 encounters) ──
-		const enemyStats = [...this.enemyRecords.entries()]
-			.filter(([, r]) => r.games >= 4)
-			.map(([k, r]) => ({ k, g: r.games, w: r.wins, wr: Math.round((r.wins / r.games) * 100) }));
-		if (enemyStats.length > 0) {
-			const nemesis = enemyStats.reduce((a, b) => (b.wr < a.wr ? b : a));
-			if (nemesis.wr <= 35) {
-				const name = dataDragon.getChampionByKey(nemesis.k)?.name ?? `#${nemesis.k}`;
-				out.push({
-					label: "NEMESIS",
-					value: `${name} ${nemesis.w}W-${nemesis.g - nemesis.w}L`,
-					detail: `${nemesis.wr}% when on enemy team — ban?`,
-					color: RED,
-				});
-			}
-			const prey = enemyStats.reduce((a, b) => (b.wr > a.wr ? b : a));
-			if (prey.wr >= 70 && prey.k !== nemesis.k) {
-				const name = dataDragon.getChampionByKey(prey.k)?.name ?? `#${prey.k}`;
-				out.push({
-					label: "PREY",
-					value: `${name} ${prey.w}W-${prey.g - prey.w}L`,
-					detail: `${prey.wr}% when on enemy team`,
-					color: GREEN,
-				});
-			}
-		}
-
-		// ── 6. Time of day (best 6-hour block, min 5 games) ──
-		const blocks: Record<string, { g: number; w: number }> = {};
-		const blockLabel = (h: number) => (h < 6 ? "0-6h" : h < 12 ? "6-12h" : h < 18 ? "12-18h" : "18-24h");
-		for (const m of chrono) {
-			const h = new Date(m.gameCreation).getHours();
-			const b = blockLabel(h);
-			blocks[b] = blocks[b] ?? { g: 0, w: 0 };
-			blocks[b].g++;
-			if (m.participants?.[0]?.stats?.win) blocks[b].w++;
-		}
-		const blockStats = Object.entries(blocks)
-			.filter(([, e]) => e.g >= 5)
-			.map(([b, e]) => ({ b, g: e.g, wr: Math.round((e.w / e.g) * 100) }));
-		if (blockStats.length >= 2) {
-			const bestB = blockStats.reduce((a, b) => (b.wr > a.wr ? b : a));
-			const worstB = blockStats.reduce((a, b) => (b.wr < a.wr ? b : a));
-			if (bestB.wr - worstB.wr >= 10) {
-				out.push({
-					label: "BEST HOURS",
-					value: `${bestB.b} · ${bestB.wr}%`,
-					detail: `worst: ${worstB.b} (${worstB.wr}%)`,
-					color: GREEN,
-				});
-			}
-		}
-
-		return out;
+			return p && typeof p.stats?.win === "boolean"
+				? [{ id: m.gameId, at: m.gameCreation, duration: m.gameDuration, champion: p.championId, win: p.stats.win }]
+				: [];
+		});
+		const games = mergeGames((await this.playedCache.getRaw(puuid))?.data ?? [], listed);
+		await this.playedCache.set(puuid, games);
+		return coachInsights(games, (id) => dataDragon.getChampionByKey(String(id))?.name ?? `#${id}`);
 	}
 
 	/**
@@ -462,7 +315,7 @@ export class PlayerProfile {
 
 		bonus = Math.max(-3, Math.min(3, bonus));
 
-		const comfort = d.masteryPoints >= 20_000 || d.recentGames >= 3;
+		const comfort = isOwn(d);
 		const sign = bonus >= 0 ? "+" : "";
 		return {
 			bonus: +bonus.toFixed(1),

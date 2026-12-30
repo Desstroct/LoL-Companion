@@ -31,6 +31,16 @@
 
     <hr class="lol-sep" />
 
+    <sdpi-item label="Ranking">
+        <sdpi-select setting="smartPickMode" global default="yours">
+            <option value="yours">Yours (your champions first)</option>
+            <option value="mix">Mix (every champion)</option>
+            <option value="counter">Counter (matchup only)</option>
+        </sdpi-select>
+    </sdpi-item>
+    <div class="hint">Yours = the champions you played 5 times in your recent games, or with 50k mastery and a recent game, if they are played in the lane. One other champion is added when it scores better, marked NEW. With none of yours free, all are shown.</div>
+    <hr class="lol-sep" />
+
     <div class="ctrl-section__title">Score weights</div>
     <sdpi-item label="Team fit">
         <sdpi-range setting="synergyWeight" global min="0" max="2" step="0.25" default="1" showlabels></sdpi-range>
@@ -53,7 +63,7 @@
         </div>
         <div class="ctrl-row">
             <span class="ctrl-row__key">Hold 0.5s</span>
-            <span class="ctrl-row__val">Key or dial push: cycle the ranking &mdash; Mix, Counter (matchup only), Comfort (your champions first)</span>
+            <span class="ctrl-row__val">Key or dial push: cycle the ranking: Yours, Mix, Counter</span>
         </div>
     </div>
 
@@ -67,7 +77,7 @@
         </div>
         <div class="ctrl-row">
             <span class="ctrl-row__key">47%&middot;2.3%</span>
-            <span class="ctrl-row__val">Your win rate against it &middot; share of your games where it is your opponent. A trailing ! = you lost most of your games against it</span>
+            <span class="ctrl-row__val">Your win rate against it &middot; share of your games where it is your opponent. A trailing ! = you lose to it far more than chance explains</span>
         </div>
         <div class="ctrl-row">
             <span class="ctrl-row__key">Blind</span>

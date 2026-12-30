@@ -9,20 +9,18 @@ import {
 } from "@elgato/streamdeck";
 import streamDeck from "@elgato/streamdeck";
 import { lcuConnector } from "../services/lcu-connector";
-import { playerProfile, type CoachInsight } from "../services/player-profile";
+import { playerProfile } from "../services/player-profile";
+import type { CoachInsight } from "../services/insights";
 
 const logger = streamDeck.logger.createScope("CoachInsights");
 
 /**
- * Coach Insights action — personal performance analysis from your own
- * match history (LCU, last 60 SR games):
+ * Coach Insights action — what your own Summoner's Rift games show (League client, up to 300 kept):
  *
- *   FORM          — last 10 record vs overall WR
- *   BEST CHAMP    — highest personal WR (min 3 games)
- *   STRUGGLING ON — champion dragging you down
- *   AFTER A LOSS  — your measured tilt factor
- *   GAME LENGTH   — do you win short or long games?
- *   BEST HOURS    — when you actually win
+ *   FORM, MOST PLAYED          — facts
+ *   STRONG ON / WEAKER ON      — a champion against your other games
+ *   AFTER A LOSS, GAME LENGTH  — same, only when chance does not explain it (see insights.ts)
+ *   PATTERNS                   — nothing clear, and it says so
  *
  * Dial rotate / key press: cycle insights.
  */

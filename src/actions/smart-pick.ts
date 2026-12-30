@@ -22,7 +22,8 @@ import { getChampionIcon, prefetchChampionIcons } from "../services/lol-icons";
 import { teamEffects, guessLanes } from "../services/team-effects";
 import { findEnemyLaner, getUnavailableAliases } from "../services/champ-select-utils";
 import { playerProfile } from "../services/player-profile";
-import { getPref } from "../services/prefs";
+import { getPref, setPref } from "../services/prefs";
+import { clearlyLosing } from "../services/insights";
 import { HoldDetector } from "../services/hold";
 import { decideLane, toLane, LaneLog, LANE_LABEL, type Lane } from "../services/my-lane";
 
@@ -33,7 +34,11 @@ interface PickEntry {
 	name: string;
 	score: number;
 	details: string;
+	/** One of your own champions */
 	comfort?: boolean;
+	noMatchup?: boolean;
+	/** Not one of yours, proposed because it scores better */
+	isNew?: boolean;
 	/** Parts of `score`: matchup win rate, team effect (allies and other enemies), personal bonus */
 	counter: number;
 	synergy: number;
@@ -42,25 +47,41 @@ interface PickEntry {
 
 /**
  * How the suggestions are ranked (hold the key or the dial push to cycle):
- *   mix     — the full score: matchup + team effect + your own results (default)
+ *   yours   — the champions you really play first, by score, then at most one other that beats them (default)
+ *   mix     — the full score: matchup + team effect + your own results, whoever the champion is
  *   counter — the raw matchup win rate only, as the meta sees it
- *   comfort — champions you actually play first, then the rest
+ * One setting for every key, kept from one draft to the next. "Mix" used to come back at each draft and
+ * put a champion outside a 3-champion pool first in 32 to 57% of them.
  */
-type PickMode = "mix" | "counter" | "comfort";
-const PICK_MODES: readonly PickMode[] = ["mix", "counter", "comfort"];
-const MODE_LABEL: Record<PickMode, string> = { mix: "Mix", counter: "Counter", comfort: "Comfort" };
+type PickMode = "yours" | "mix" | "counter";
+const PICK_MODES: readonly PickMode[] = ["yours", "mix", "counter"];
+const MODE_LABEL: Record<PickMode, string> = { yours: "Yours", mix: "Mix", counter: "Counter" };
+
+async function savedMode(): Promise<PickMode> {
+	const saved = await getPref("smartPickMode");
+	return PICK_MODES.find((m) => m === saved) ?? "yours";
+}
+
+/** The mode really applied: without a champion of yours free in this lane, "yours" is the full ranking. */
+function shownMode(picks: PickEntry[], mode: PickMode): PickMode {
+	return mode === "yours" && !picks.some((p) => p.comfort) ? "mix" : mode;
+}
 
 /** Re-rank already computed picks for a mode; no refetch, so switching is instant. */
 function applyMode(picks: PickEntry[], mode: PickMode): PickEntry[] {
-	if (mode === "counter") {
-		// Show the matchup win rate itself so the displayed number matches the order
-		return picks.map((p) => ({ ...p, score: p.counter })).sort((a, b) => b.score - a.score);
+	const byScore = [...picks].sort((a, b) => b.score - a.score);
+	switch (shownMode(picks, mode)) {
+		case "counter":
+			// Show the matchup win rate itself so the displayed number matches the order
+			return picks.filter((p) => !p.noMatchup).map((p) => ({ ...p, score: p.counter })).sort((a, b) => b.score - a.score);
+		case "yours": {
+			const mine = byScore.filter((p) => p.comfort);
+			const other = byScore.find((p) => !p.comfort);
+			return other && other.score > mine[0].score ? [...mine, { ...other, isNew: true }] : mine;
+		}
+		default:
+			return picks;
 	}
-	if (mode === "comfort") {
-		// Each group keeps its score order; never an empty list when nothing is comfortable
-		return [...picks.filter((p) => p.comfort), ...picks.filter((p) => !p.comfort)];
-	}
-	return picks;
 }
 
 /** An empty answer is asked again after this: the first minutes of an install, or a short outage. */
@@ -200,9 +221,9 @@ export class SmartPick extends SingletonAction<SmartPickSettings> {
 			return;
 		}
 
-		state.mode = PICK_MODES[(PICK_MODES.indexOf(state.mode) + 1) % PICK_MODES.length];
-		state.viewIndex = 0;
-		state.lastPicks = applyMode(state.basePicks, state.mode);
+		const mode = PICK_MODES[(PICK_MODES.indexOf(state.mode) + 1) % PICK_MODES.length];
+		this.setMode(state, mode);
+		await setPref("smartPickMode", mode); // the other keys follow at their next poll
 
 		if (a.isKey()) {
 			// Name the mode for a moment, then show the new top pick
@@ -213,6 +234,12 @@ export class SmartPick extends SingletonAction<SmartPickSettings> {
 		} else {
 			await this.renderCurrent(a, state);
 		}
+	}
+
+	private setMode(state: SmartPickState, mode: PickMode): void {
+		state.mode = mode;
+		state.viewIndex = 0;
+		state.lastPicks = applyMode(state.basePicks, mode);
 	}
 
 	/** Draw the current ranking on a key (top pick) or a dial (three at a time). */
@@ -283,7 +310,7 @@ export class SmartPick extends SingletonAction<SmartPickSettings> {
 	private getState(actionId: string): SmartPickState {
 		let s = this.actionStates.get(actionId);
 		if (!s) {
-			s = { viewIndex: 0, lastHash: "", wanted: "", view: "", poll: 0, retryAt: 0, noBans: false, lane: null, basePicks: [], lastPicks: [], lastInfo: "", mode: "mix" };
+			s = { viewIndex: 0, lastHash: "", wanted: "", view: "", poll: 0, retryAt: 0, noBans: false, lane: null, basePicks: [], lastPicks: [], lastInfo: "", mode: "yours" };
 			this.actionStates.set(actionId, s);
 		}
 		return s;
@@ -303,7 +330,7 @@ export class SmartPick extends SingletonAction<SmartPickSettings> {
 		// Page indicator: "1-3 / 10"
 		const endIdx = Math.min(startIdx + 3, total);
 		const pageLabel = `${startIdx + 1}-${endIdx} / ${total}`;
-		const modeTag = state.mode === "mix" ? "" : ` · ${MODE_LABEL[state.mode]}`;
+		const modeTag = ` · ${MODE_LABEL[shownMode(state.basePicks, state.mode)]}`;
 		const titleStr = `${state.lastInfo}${modeTag}  ${pageLabel}`;
 
 		// Resolve up to 3 visible picks
@@ -320,7 +347,7 @@ export class SmartPick extends SingletonAction<SmartPickSettings> {
 				return {
 					icon: icon ?? "",
 					name: shortName,
-					wr: { value: `${getTier(pick.score)} ${pick.score.toFixed(1)}%`, color: wrColor } as string | { value: string; color: string },
+					wr: { value: `${pick.isNew ? "NEW" : getTier(pick.score)} ${pick.score.toFixed(1)}%`, color: wrColor } as string | { value: string; color: string },
 				};
 			}),
 		);
@@ -363,7 +390,6 @@ export class SmartPick extends SingletonAction<SmartPickSettings> {
 				const state = this.getState(a.id);
 				if (poll < state.poll) continue;
 				this.clearState(state, poll);
-				state.mode = "mix"; // a new draft starts on the default ranking
 				const roleLabel = await this.idleLabel();
 				await this.showMessage(a, `Smart Pick · ${roleLabel}`, "Waiting...", `Smart\n${roleLabel}`);
 			}
@@ -478,12 +504,12 @@ export class SmartPick extends SingletonAction<SmartPickSettings> {
 				.slice(0, 3);
 			if (state.wanted !== hash) return; // the draft moved on meanwhile
 
-			// Personal matchup memory: "!" when you have lost most of your games against it (3+ games)
+			// Personal matchup memory: "!" when you have lost most of your games against it (chance ruled out)
 			const enemyRecords = playerProfile.getEnemyRecordMap();
 			const struggles = (threatName: string): string => {
 				const key = dataDragon.getChampionByName(threatName)?.key;
 				const rec = key ? enemyRecords.get(key) : undefined;
-				return rec && rec.games >= 3 && rec.wins / rec.games <= 0.34 ? "!" : "";
+				return rec && clearlyLosing(rec) ? "!" : "";
 			};
 
 			state.lastHash = hash;
@@ -576,8 +602,12 @@ export class SmartPick extends SingletonAction<SmartPickSettings> {
 
 		// Whether the lanes of the champions are known matters too: they filter the list
 		const hash = `${blind ? "blind" : "smart"}:${lane}:${shares.size > 0}:${[...unavailable].sort().join(",")}:${enemyAliases.join(",")}:${[...enemies, ...allies].map((p) => `${p.key}${p.lane}`).join(",")}:p${playerProfile.getVersion()}`;
+		const mode = await savedMode();
+		if (state.poll !== poll) return;
+		const modeChanged = mode !== state.mode;
+		if (modeChanged) this.setMode(state, mode);
 		if (!this.mustLoad(state, hash, state.basePicks.length === 0)) {
-			if (hash === state.lastHash && a.isDial()) await this.renderDialPick(a, state);
+			if (hash === state.lastHash && (a.isDial() || modeChanged)) await this.renderCurrent(a, state);
 			return;
 		}
 
@@ -603,6 +633,11 @@ export class SmartPick extends SingletonAction<SmartPickSettings> {
 				blind = true;
 				titleStr = titleFor(true);
 				picks = usable(await championStats.getBlindPicks(lane, personal));
+			} else {
+				// Your champion must not vanish because this matchup is rare: its win rate in the lane stands in
+				const listed = new Set(picks.map((p) => p.alias));
+				const mine = usable(await championStats.getBlindPicks(lane, personal)).filter((p) => p.comfort && !listed.has(p.alias));
+				picks = [...picks, ...mine.map((p) => ({ ...p, noMatchup: true }))].sort((x, y) => y.score - x.score);
 			}
 			if (state.wanted !== hash) return; // the lane or the draft changed meanwhile
 
@@ -614,7 +649,8 @@ export class SmartPick extends SingletonAction<SmartPickSettings> {
 				state.lastPicks = applyMode(picks, state.mode);
 				state.viewIndex = 0;
 				await this.renderCurrent(a, state);
-				picks = await teamEffects.refine(picks, lane, enemies, allies);
+				// Only the first ones get their team effect: yours must be among them
+				picks = await teamEffects.refine([...picks.filter((p) => p.comfort), ...picks.filter((p) => !p.comfort)], lane, enemies, allies);
 				if (state.wanted !== hash) return;
 			}
 			state.basePicks = picks;

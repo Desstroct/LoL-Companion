@@ -2,7 +2,7 @@
 
 A comprehensive League of Legends companion plugin for Elgato Stream Deck and Stream Deck+.
 
-**Version:** 1.6.0  
+**Version:** 1.6.1  
 **Author:** Desstroct  
 **License:** Proprietary
 
@@ -22,7 +22,7 @@ A comprehensive League of Legends companion plugin for Elgato Stream Deck and St
 | Action | Description | Stream Deck+ |
 | -------- | ------------- | -------------- |
 | **Lobby Scanner** | Player info (champion, rank, win rate, mastery) | Dial: cycle players |
-| **Smart Pick** | Picks scored on the lane matchup, your allies, the other enemies, your mastery and recent form; suggests bans during the ban phase | Dial: scroll picks |
+| **Smart Pick** | Your own champions first, then at most one better outsider; scored on the lane matchup, your allies, the other enemies, your mastery and recent form; suggests bans during the ban phase | Dial: scroll picks |
 | **Auto Rune** | Auto-import optimal runes + summoner spells from Lolalytics | Dial: WR/Popular |
 | **Skill Order** | Recommended skill max order (Q > E > W) with level-by-level grid | Dial: Common/WR |
 | **Comp Check** | AP/AD split of both teams, frontline check, itemization advice | Dial |
@@ -41,7 +41,7 @@ A comprehensive League of Legends companion plugin for Elgato Stream Deck and St
 | Action | Description | Stream Deck+ |
 | -------- | ------------- | -------------- |
 | **Session Stats** | Wins, losses, LP delta, and streaks (with tilt guard) | Dial: switch queue |
-| **Coach Insights** | Personal patterns: form, best/worst champions, tilt factor, best hours | Dial: cycle insights |
+| **Coach Insights** | Your form and most played champion; strong or weak champions, losses in a row and game length only when chance is ruled out | Dial: cycle insights |
 
 ## Supported Game Modes
 
