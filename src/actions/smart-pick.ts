@@ -479,28 +479,13 @@ export class SmartPick extends SingletonAction<SmartPickSettings> {
 			.filter((p) => p.championId > 0 && p.cellId !== session.localPlayerCellId)
 			.map((p) => String(p.championId));
 
-		// Strategy 1: score against the specific lane opponent (strict — no wrong-role fallback)
-		const enemyResult = findEnemyLaner(session, role, true);
-
-		let enemyAliases: string[];
-		// No enemy known yet (you pick early): rank the lane's best champions instead of waiting
-		let blind = false;
-
-		if (enemyResult) {
-			enemyAliases = [enemyResult.alias];
-		} else {
-			// Strategy 2: fall back to all locked enemies until the lane opponent is identified
-			const enemyCellIds = new Set(session.theirTeam.map((p) => p.cellId));
-			const lockedEnemyChamps = session.actions.flat()
-				.filter((act) => enemyCellIds.has(act.actorCellId) && act.type === "pick" && act.completed && act.championId > 0)
-				.map((act) => dataDragon.getChampionByKey(String(act.championId)))
-				.filter((c): c is NonNullable<typeof c> => c != null);
-
-			blind = lockedEnemyChamps.length === 0;
-			enemyAliases = lockedEnemyChamps.map((c) => ChampionStats.toLolalytics(c.id));
-		}
-
-		const titleStr = blind ? `Blind · ${roleLabel}` : `Smart · ${roleLabel}`;
+		// Score against the lane opponent when one is identified, else rank the lane's best champions.
+		// Averaging over every locked enemy instead rested on matchups with 1-30 games (Lulu top...).
+		const enemyResult = findEnemyLaner(session, role, await championStats.getLaneShares());
+		const enemyAliases = enemyResult ? [enemyResult.alias] : [];
+		const titleFor = (isBlind: boolean): string => `${isBlind ? "Blind" : "Smart"} · ${roleLabel}`;
+		let blind = !enemyResult;
+		let titleStr = titleFor(blind);
 
 		// Personal data (mastery + recent WR) — triggers background refresh when stale
 		const personalBonuses = playerProfile.getBonusMap();
@@ -527,12 +512,16 @@ export class SmartPick extends SingletonAction<SmartPickSettings> {
 			// + ally synergy + personal bonus
 			const allies = allyChampionKeys.length > 0 ? allyChampionKeys : undefined;
 			const personal = personalBonuses.size > 0 ? personalBonuses : undefined;
-			const allPicks = blind
-				? await championStats.getBlindPicks(lane, allies, personal)
-				: await championStats.getBestOverallPick(enemyAliases, lane, allies, personal);
-
 			const unavailable = getUnavailableAliases(session);
-			const picks = allPicks.filter((p) => !unavailable.has(p.alias));
+			let picks = blind
+				? []
+				: (await championStats.getBestOverallPick(enemyAliases, lane, allies, personal)).filter((p) => !unavailable.has(p.alias));
+			// Too few known matchups to fill the display: the lane tier list says more
+			if (picks.length < 3) {
+				blind = true;
+				titleStr = titleFor(true);
+				picks = (await championStats.getBlindPicks(lane, allies, personal)).filter((p) => !unavailable.has(p.alias));
+			}
 
 			state.basePicks = picks;
 			state.lastPicks = applyMode(picks, state.mode);

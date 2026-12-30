@@ -133,12 +133,11 @@ export class LaneIntel extends SingletonAction {
 		const duel = duelRecord(allData.events?.Events ?? [], me, enemy, allData.allPlayers);
 		const duelStr = formatDuel(duel);
 		this.warnIfUnmatched(duel);
-		// The kill feed name format could not be checked against a live game: this line shows, once per change,
-		// how many kills were seen, how many matched a player, and the duel
-		const feed = `${duel.totalKills} kills, ${duel.resolvedKills} attributed, duel ${duel.myKills}-${duel.foeKills}`;
+		// One line per duel change or unattributed kill (names match ~100% in real games)
+		const feed = `${duel.totalKills - duel.resolvedKills} unattributed, duel ${duel.myKills}-${duel.foeKills}`;
 		if (duel.totalKills > 0 && feed !== this.lastFeedLog) {
 			this.lastFeedLog = feed;
-			logger.info(`Kill feed: ${feed}`);
+			logger.info(`Kill feed: ${duel.totalKills} kills, ${feed}`);
 		}
 
 		const csDiff = me.scores.creepScore - enemy.scores.creepScore;

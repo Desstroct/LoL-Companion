@@ -75,12 +75,8 @@ export class ItemBuilds {
 		// Early in a new patch, Lolalytics may not have enough data
 		const patchesToTry = [patch, "30"];
 
-		// ARAM uses queue=450 instead of ranked
-		const queueParam = lane === "aram" ? "&queue=450" : "&queue=ranked";
-		const apiLane = lane === "aram" ? "default" : lane;
-
 		for (const p of patchesToTry) {
-			const url = `${LOLALYTICS_API}/mega/?ep=build-itemset&v=1&patch=${p}&c=${championAlias}&lane=${apiLane}&tier=${tier}${queueParam}&region=all`;
+			const url = `${LOLALYTICS_API}/mega/?ep=build-itemset&v=1&patch=${p}&c=${championAlias}&lane=${lane}&tier=${tier}&queue=ranked&region=all`;
 
 			const maxRetries = 1;
 

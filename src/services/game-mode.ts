@@ -24,7 +24,27 @@ interface GameflowSession {
 			description?: string;
 		};
 	};
+	/** 11 = Summoner's Rift, 12 = Howling Abyss */
+	map?: { id?: number };
 	phase?: string;
+}
+
+/**
+ * Game mode from the LCU's own name and the map. New modes keep appearing under code names
+ * (ARAM Mayhem is "KIWI"): the map says which kind of game they are. Returns null for an unknown one.
+ */
+export function classifyMode(rawMode: string, mapId?: number): GameMode | null {
+	switch (rawMode.toUpperCase()) {
+		case "CLASSIC":
+		case "PRACTICETOOL":
+			return "CLASSIC";
+		case "ARAM":
+		case "KIWI":
+			return "ARAM";
+		case "CHERRY":
+			return "CHERRY";
+	}
+	return mapId === 12 ? "ARAM" : mapId === 11 ? "CLASSIC" : null;
 }
 
 /**
@@ -121,35 +141,15 @@ class GameModeService {
 		const rawMode = (session?.gameData?.queue?.gameMode ?? "").toUpperCase();
 
 		let mode: GameMode;
-		switch (rawMode) {
-			case "CLASSIC":
-			case "PRACTICETOOL":
-				mode = "CLASSIC";
-				break;
-			case "ARAM":
-				mode = "ARAM";
-				break;
-			case "CHERRY":
-				mode = "CHERRY";
-				break;
-			case "":
-				// No queue info yet — preserve last known mode during active phases
-				if (this.currentMode !== "NONE" && this.currentMode !== "UNKNOWN") {
-					mode = this.currentMode;
-				} else {
-					mode = "NONE";
-				}
-				break;
-			default:
-				// Unrecognized mode — preserve last valid mode to avoid disrupting actions
-				if (this.currentMode !== "NONE" && this.currentMode !== "UNKNOWN") {
-					mode = this.currentMode;
-					logger.debug(`Unhandled game mode "${rawMode}", retaining ${mode}`);
-				} else {
-					mode = "UNKNOWN";
-					logger.debug(`Unknown game mode: "${rawMode}"`);
-				}
-				break;
+		if (rawMode === "") {
+			// No queue info yet: keep the last known mode during active phases
+			mode = this.currentMode === "UNKNOWN" ? "NONE" : this.currentMode;
+		} else {
+			// Never keep the previous game's mode for a mode we do not know
+			mode = classifyMode(rawMode, session?.map?.id) ?? "UNKNOWN";
+			if (mode === "UNKNOWN" && this.currentMode !== "UNKNOWN") {
+				logger.warn(`Unknown game mode "${rawMode}" (map ${session?.map?.id})`);
+			}
 		}
 
 		this.update(mode, phase);

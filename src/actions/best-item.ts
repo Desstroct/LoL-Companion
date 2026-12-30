@@ -21,7 +21,9 @@ import { HoldDetector } from "../services/hold";
 import { flagPref } from "../services/prefs";
 import { assessGameState, adaptOrderToState, type GameState } from "../services/game-state";
 import { cachedUniverse, itemPopularity, mergePlan, planPath, PATH_MAX_DEPTH, type PathStep } from "../services/item-paths";
-import { detectNeeds, suggest, placeItem, NEED_TAG, type Need } from "../services/situational";
+import { suggest, placeItem, NEED_TAG, type Suggestion } from "../services/situational";
+import { itemLookups, readEnemyNeeds } from "../services/enemy-needs";
+import { championStats } from "../services/champion-stats";
 
 const logger = streamDeck.logger.createScope("BestItem");
 
@@ -274,8 +276,9 @@ export class BestItem extends SingletonAction {
 				if (champChanged) {
 					state.currentBuild = null;
 					state.autoTransitioned = false;
-					// Support always starts on auto (next item) — starter is always the same
-					state.browseIndex = lane === "support" ? -1 : 0;
+					// Support always starts on auto (next item) — starter is always the same.
+					// ARAM too: the lane starters do not apply there.
+					state.browseIndex = lane === "support" || lane === "aram" ? -1 : 0;
 				}
 
 				// Cooldown: skip refetch if we recently failed (15s) — but always retry on style change
@@ -293,7 +296,8 @@ export class BestItem extends SingletonAction {
 					}
 
 					const alias = ItemBuilds.toAlias(champName);
-					this.buildPromise = itemBuilds.getBuild(alias, lane, detectedStyle ?? undefined).catch((e) => {
+					const dataLane = lane === "aram" ? championStats.getAramLane(alias) : Promise.resolve(lane);
+					this.buildPromise = dataLane.then((l) => itemBuilds.getBuild(alias, l, detectedStyle ?? undefined)).catch((e) => {
 						logger.error(`Failed to fetch build: ${e}`);
 						return null;
 					});
@@ -309,7 +313,7 @@ export class BestItem extends SingletonAction {
 								if (s.currentChampion === champName && s.currentLane === lane) {
 									s.currentBuild = build;
 									s.autoTransitioned = false;
-									s.browseIndex = lane === "support" ? -1 : 0;
+									s.browseIndex = lane === "support" || lane === "aram" ? -1 : 0;
 								}
 							}
 							prefetchItemIcons([...build.startingItems, ...build.fullBuild]);
@@ -368,7 +372,7 @@ export class BestItem extends SingletonAction {
 				plan ? `path(${plan.steps.length} steps)` : state.currentBuild.paths ? "fixed(no plan)" : "fixed(no path data)",
 				`state=${this.gameState}`,
 				order.changed ? "safe" : null,
-				situation ? `situational=${situation.need}:${dataDragon.getItemName(situation.item)}` : null,
+				situation ? `situational=${situation.need}(${situation.who.join(",")}):${dataDragon.getItemName(situation.item)}` : null,
 			].filter(Boolean).join(" ");
 			if (decision !== this.lastDecision) {
 				this.lastDecision = decision;
@@ -655,22 +659,15 @@ function planSituational(
 	base: number[],
 	playerItemIds: Set<number>,
 	enemies: GamePlayer[],
-): { build: number[]; item: number; need: Need } | null {
+): (Suggestion & { build: number[] }) | null {
 	const data = current.paths;
 	if (!data) return null;
 
-	const lookups = {
-		tagsOf: (id: number) => dataDragon.getItem(String(id))?.tags ?? [],
-		descriptionOf: (id: number) => dataDragon.getItem(String(id))?.description ?? "",
-	};
-	const needs = detectNeeds(enemies.map((e) => e.items.map((i) => i.itemID)), lookups.tagsOf);
-	if (needs.length === 0) return null;
-
-	const pick = suggest(needs, cachedUniverse(data), itemPopularity(data), [...playerItemIds], style, lookups);
+	const pick = suggest(readEnemyNeeds(enemies), itemPopularity(data), [...playerItemIds], style, itemLookups);
 	if (!pick) return null;
 
 	const placed = placeItem(base, pick.item, (id) => isItemOwned(id, playerItemIds), (id) => dataDragon.isBootsItem(id));
-	return placed ? { build: placed, item: pick.item, need: pick.need } : null;
+	return placed ? { ...pick, build: placed } : null;
 }
 
 /** Swap the boots slot to counter the enemy's dominant damage type. */

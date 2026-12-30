@@ -102,3 +102,33 @@ export function parseLaneTier(
 export function eligibleBlind(rows: LanePick[]): LanePick[] {
 	return rows.filter((r) => r.games >= BLIND_MIN_GAMES);
 }
+
+// ─────────── Where a champion is played ───────────
+
+/** Champion key -> lane -> share of the champion's games (0-1). */
+export type LaneShares = Map<string, Record<string, number>>;
+
+export function laneShares(byLane: Record<string, LanePick[]>): LaneShares {
+	const out: LaneShares = new Map();
+	for (const [lane, rows] of Object.entries(byLane)) {
+		for (const r of rows) out.set(r.key, { ...out.get(r.key), [lane]: r.games });
+	}
+	for (const [key, games] of out) {
+		const total = Object.values(games).reduce((a, b) => a + b, 0);
+		out.set(key, Object.fromEntries(Object.entries(games).map(([lane, g]) => [lane, total > 0 ? g / total : 0])));
+	}
+	return out;
+}
+
+/** Share of games under which a solo lane does not represent the champion. */
+const ARAM_MIN_SHARE = 0.1;
+
+/**
+ * The lane whose build suits ARAM best: a solo or bottom lane when the champion has one
+ * (support and jungle builds are tied to their gold and their quest item), else their main lane.
+ */
+export function aramLane(shares: Record<string, number> | undefined): string {
+	const ranked = Object.entries(shares ?? {}).sort((a, b) => b[1] - a[1]);
+	const lane = ranked.find(([l, s]) => l !== "support" && l !== "jungle" && s >= ARAM_MIN_SHARE);
+	return (lane ?? ranked[0])?.[0] ?? "middle";
+}

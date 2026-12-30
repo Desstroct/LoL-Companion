@@ -4,7 +4,7 @@ import { throttledFetch } from "./lolalytics-throttle";
 import { DiskCache } from "./disk-cache";
 import { UNKNOWN_CHAMPION_PENALTY } from "./player-profile";
 import { numPref } from "./prefs";
-import { rankBanThreats, parseLaneTier, eligibleBlind, type BanThreat, type LanePick } from "./draft-scoring";
+import { rankBanThreats, parseLaneTier, eligibleBlind, laneShares, aramLane, type BanThreat, type LanePick, type LaneShares } from "./draft-scoring";
 
 const logger = streamDeck.logger.createScope("ChampionStats");
 
@@ -37,7 +37,7 @@ const AD_TAGS = new Set(["Marksman", "Fighter"]);
  * Determine a champion's damage type from Data Dragon tags.
  * More accurate than info.magic for champions like Ezreal, Corki, Kayn, etc.
  */
-function getDamageType(champ: { tags: string[] }): "ap" | "ad" | "mixed" {
+export function getDamageType(champ: { tags: string[] }): "ap" | "ad" | "mixed" {
 	if (!champ.tags || champ.tags.length === 0) return "mixed";
 	const primary = champ.tags[0];
 	const secondary = champ.tags[1];
@@ -297,6 +297,43 @@ export class ChampionStats {
 			}
 		}
 		return [];
+	}
+
+	/**
+	 * Where each champion is really played: share of their games per lane, by Data Dragon key.
+	 * Empty when any lane list is missing: partial shares would be wrong, not just incomplete.
+	 */
+	getLaneShares(): Promise<LaneShares> {
+		if (Date.now() >= this.sharesUntil) {
+			// Callers poll every few seconds: one attempt a minute while the data is missing
+			this.sharesUntil = Date.now() + 60_000;
+			this.shares = this.fetchLaneShares().then((s) => {
+				if (s.size > 0) this.sharesUntil = Date.now() + this.CACHE_TTL;
+				return s;
+			});
+		}
+		return this.shares;
+	}
+
+	private shares: Promise<LaneShares> = Promise.resolve(new Map());
+	private sharesUntil = 0;
+
+	private async fetchLaneShares(tier = "emerald_plus"): Promise<LaneShares> {
+		const lanes = ["top", "jungle", "middle", "bottom", "support"];
+		const rows = await Promise.all(lanes.map((lane) => this.getLanePicks(lane, tier)));
+		if (rows.some((r) => r.length === 0)) return new Map();
+		return laneShares(Object.fromEntries(lanes.map((lane, i) => [lane, rows[i]])));
+	}
+
+	/**
+	 * Lane whose runes and items stand in for ARAM: Lolalytics no longer serves any ARAM data
+	 * (every queue and lane value answers "no data" since late 2026).
+	 */
+	async getAramLane(alias: string): Promise<string> {
+		const key = dataDragon.getChampionByName(alias)?.key;
+		const lane = aramLane(key ? (await this.getLaneShares()).get(key) : undefined);
+		logger.info(`ARAM: using ${lane} data for ${alias}`);
+		return lane;
 	}
 
 	/**

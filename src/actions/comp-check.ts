@@ -10,6 +10,8 @@ import { lcuApi } from "../services/lcu-api";
 import { gameClient } from "../services/game-client";
 import { dataDragon } from "../services/data-dragon";
 import { championStats, type TeamProfile } from "../services/champion-stats";
+import { readEnemyNeeds } from "../services/enemy-needs";
+import { needAdvice, type DetectedNeed } from "../services/situational";
 
 const logger = streamDeck.logger.createScope("CompCheck");
 
@@ -25,7 +27,9 @@ const GRAY = "#AAAAAA";
  * In game (Live Client): analyzes final comps for itemization advice.
  *
  * Shows AP/AD damage split of each team, frontline presence, and one
- * actionable advice line ("Stack armor", "No frontline", ...).
+ * actionable advice line ("Stack armor", "No frontline", ...). In game, what
+ * the enemy team calls for comes first, with the names behind it
+ * ("Anti-heal: Soraka, Aatrox").
  */
 @action({ UUID: "com.desstroct.lol-api.comp-check" })
 export class CompCheck extends SingletonAction {
@@ -95,7 +99,8 @@ export class CompCheck extends SingletonAction {
 					.filter((k): k is string => k != null);
 			const allyKeys = toKeys(allData.allPlayers.filter((p) => p.team === me.team));
 			const enemyKeys = toKeys(allData.allPlayers.filter((p) => p.team !== me.team));
-			return this.render(allyKeys, enemyKeys);
+			const needs = readEnemyNeeds(allData.allPlayers.filter((p) => p.team !== me.team));
+			return this.render(allyKeys, enemyKeys, needs[0]);
 		}
 
 		// ── Champ select: LCU draft ──
@@ -115,7 +120,7 @@ export class CompCheck extends SingletonAction {
 		return this.render(pickedKeys(session.myTeam), pickedKeys(session.theirTeam));
 	}
 
-	private async render(allyKeys: string[], enemyKeys: string[]): Promise<void> {
+	private async render(allyKeys: string[], enemyKeys: string[], need?: DetectedNeed): Promise<void> {
 		if (allyKeys.length === 0 && enemyKeys.length === 0) {
 			return this.showSimple("No picks yet");
 		}
@@ -129,7 +134,10 @@ export class CompCheck extends SingletonAction {
 		// ── Advice (priority order) ──
 		let advice = "";
 		let adviceColor = GRAY;
-		if (enemy.count >= 3) {
+		if (need) {
+			advice = `→ ${needAdvice(need)}`;
+			adviceColor = YELLOW;
+		} else if (enemy.count >= 3) {
 			if (enemy.apCount === 0 && enemy.adCount >= 3) {
 				advice = "→ Stack armor";
 				adviceColor = GREEN;
@@ -178,7 +186,7 @@ export class CompCheck extends SingletonAction {
 				await a.setImage("");
 				const allyShort = ally.count > 0 ? compLabel(ally) : "—";
 				const enemyShort = enemy.count > 0 ? `vs ${compLabel(enemy)}` : "";
-				const adviceShort = advice.replace("→ ", "").replace("⚠ ", "⚠").replace("✓ ", "✓");
+				const adviceShort = need ? needAdvice(need, 0) : advice.replace("→ ", "").replace("⚠ ", "⚠").replace("✓ ", "✓");
 				await a.setTitle(`${allyShort}\n${enemyShort}\n${adviceShort}`);
 			}
 		}

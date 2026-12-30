@@ -445,7 +445,7 @@ export class SkillOrder extends SingletonAction<SkillOrderSettings> {
 			// Win rate at bottom
 			const nextSkillLabel = currentLevel > 0 && currentLevel < 15
 				? `Lv${currentLevel} → ${SKILL_LETTER[parseInt(digits[currentLevel])] ?? "?"}`
-				: `${fullOrder.winRate}% WR`;
+				: fullOrder.winRate > 0 ? `${fullOrder.winRate}% WR` : "";
 			grid += `<text x="${S / 2}" y="${startY + 4 * (cellH + rowGap) + 16}" font-size="11" fill="${GOLD}" text-anchor="middle" font-family="sans-serif">${nextSkillLabel}</text>`;
 
 			content = grid;
@@ -468,7 +468,7 @@ export class SkillOrder extends SingletonAction<SkillOrderSettings> {
 
 			content = `
 				<text x="${S / 2}" y="52" font-size="28" text-anchor="middle" font-family="sans-serif">${orderStr}</text>
-				<text x="${S / 2}" y="78" font-size="13" fill="${GOLD}" text-anchor="middle" font-family="sans-serif">${prio.winRate}% WR</text>
+				<text x="${S / 2}" y="78" font-size="13" fill="${GOLD}" text-anchor="middle" font-family="sans-serif">${prio.winRate > 0 ? `${prio.winRate}% WR` : ""}</text>
 				${bottomLine}
 			`;
 		}

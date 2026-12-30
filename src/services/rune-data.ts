@@ -139,11 +139,8 @@ export class RuneData {
 		// Early in a new patch, Lolalytics may not have enough data
 		const patchesToTry = [currentPatch, "30"];
 
-		const queueParam = lane === "aram" ? "&queue=450" : "&queue=ranked";
-		const apiLane = lane === "aram" ? "default" : lane;
-
 		for (const patch of patchesToTry) {
-			const url = `${LOLALYTICS_API}/mega/?ep=rune&v=1&patch=${patch}&c=${championAlias}&lane=${apiLane}&tier=${tier}${queueParam}&region=all`;
+			const url = `${LOLALYTICS_API}/mega/?ep=rune&v=1&patch=${patch}&c=${championAlias}&lane=${lane}&tier=${tier}&queue=ranked&region=all`;
 
 			try {
 				logger.debug(`Fetching runes (patch=${patch}): ${url}`);

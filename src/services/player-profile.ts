@@ -1,5 +1,6 @@
 import streamDeck from "@elgato/streamdeck";
 import { lcuApi } from "./lcu-api";
+import { gameMode } from "./game-mode";
 import { dataDragon } from "./data-dragon";
 import { DiskCache } from "./disk-cache";
 
@@ -95,11 +96,7 @@ export class PlayerProfile {
 	 * Triggers a background refresh when stale; returns current data immediately.
 	 */
 	getBonusMap(): Map<string, PersonalBonus> {
-		if (Date.now() - this.fetchedAt > PROFILE_TTL && !this.refreshPromise) {
-			this.refreshPromise = this.refresh()
-				.catch((e) => { logger.warn(`Profile refresh failed: ${e}`); })
-				.finally(() => { this.refreshPromise = null; });
-		}
+		this.refreshIfStale();
 		return this.bonusByKey;
 	}
 
@@ -108,11 +105,7 @@ export class PlayerProfile {
 	 * Same staleness/refresh behavior as getBonusMap().
 	 */
 	getInsights(): CoachInsight[] {
-		if (Date.now() - this.fetchedAt > PROFILE_TTL && !this.refreshPromise) {
-			this.refreshPromise = this.refresh()
-				.catch((e) => { logger.warn(`Profile refresh failed: ${e}`); })
-				.finally(() => { this.refreshPromise = null; });
-		}
+		this.refreshIfStale();
 		return this.insights;
 	}
 
@@ -127,11 +120,7 @@ export class PlayerProfile {
 	 * disk-cached full game details of recent SR matches.
 	 */
 	getEnemyRecordMap(): Map<string, EnemyRecord> {
-		if (Date.now() - this.fetchedAt > PROFILE_TTL && !this.refreshPromise) {
-			this.refreshPromise = this.refresh()
-				.catch((e) => { logger.warn(`Profile refresh failed: ${e}`); })
-				.finally(() => { this.refreshPromise = null; });
-		}
+		this.refreshIfStale();
 		return this.enemyRecords;
 	}
 
@@ -146,6 +135,15 @@ export class PlayerProfile {
 	/** Flush the matchup disk cache (call on shutdown). */
 	async flushCache(): Promise<void> {
 		await this.gameCache.flush();
+	}
+
+	/** Nothing new can appear in the match history while a game is being played. */
+	private refreshIfStale(): void {
+		if (this.refreshPromise || Date.now() - this.fetchedAt <= PROFILE_TTL) return;
+		if (this.fetchedAt > 0 && gameMode.getPhase() === "InProgress") return;
+		this.refreshPromise = this.refresh()
+			.catch((e) => { logger.warn(`Profile refresh failed: ${e}`); })
+			.finally(() => { this.refreshPromise = null; });
 	}
 
 	private async refresh(): Promise<void> {

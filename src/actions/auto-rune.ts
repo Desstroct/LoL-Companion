@@ -21,7 +21,7 @@ import { gameMode } from "../services/game-mode";
 import { dataDragon } from "../services/data-dragon";
 import { HoldDetector } from "../services/hold";
 import { runeData, RunePageData } from "../services/rune-data";
-import { ChampionStats } from "../services/champion-stats";
+import { ChampionStats, championStats } from "../services/champion-stats";
 import { getRuneIcon, getSpellIconById } from "../services/lol-icons";
 import { getChampionSpells } from "../services/spell-data";
 
@@ -397,7 +397,8 @@ export class AutoRune extends SingletonAction<AutoRuneSettings> {
 		const allActions = session.actions.flat();
 
 		// Check if our pick is locked (completed), not just hovered
-		const isLocked = allActions.some(
+		// ARAM champions are dealt, not picked: having one is enough
+		const isLocked = gameMode.isARAM() || allActions.some(
 			(act) => act.actorCellId === localCell && act.type === "pick" && act.completed && act.championId > 0,
 		);
 
@@ -459,7 +460,8 @@ export class AutoRune extends SingletonAction<AutoRuneSettings> {
 				// The runes do not depend on the opponent (the endpoint returns the same pages whatever
 				// the matchup), so nothing here reacts to enemy picks: reacting used to reset your
 				// selected page and re-apply the runes every time an enemy locked in.
-				state.lastRunes = await runeData.getRecommendedRunes(champAlias, lane);
+				const dataLane = lane === "aram" ? await championStats.getAramLane(champAlias) : lane;
+				state.lastRunes = await runeData.getRecommendedRunes(champAlias, dataLane);
 
 				// Champion-specific spells from static Lolalytics data, with lane-aware fallback.
 				// Re-fetch spells if lane changed (e.g. role swap during champ select).

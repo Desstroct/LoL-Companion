@@ -1,25 +1,27 @@
 import { dataDragon } from "./data-dragon";
 import { ChampionStats } from "./champion-stats";
+import type { LaneShares } from "./draft-scoring";
 import type { lcuApi } from "./lcu-api";
 
 type ChampSelectSession = NonNullable<Awaited<ReturnType<typeof lcuApi.getChampSelectSession>>>;
 type TeamMember = ChampSelectSession["theirTeam"][0];
 
+/** An enemy is taken as the lane opponent from this share of their games in the lane. */
+const MIN_LANE_SHARE = 0.35;
+
 /**
  * Find the enemy laner matching your position in champion select.
  *
- * Uses 3 strategies in order:
- * 1. Direct assignedPosition match (ranked draft — most reliable)
- * 2. Score-based inference from champion tags, skipping already-assigned enemies
- * 3. If only one enemy has picked, use them (early draft) — skipped in strict mode
+ * 1. Direct assignedPosition match (most reliable, but drafts usually hide it)
+ * 2. The enemy who plays this lane the most, if they really play it (`shares`).
+ *    Without lane data, Data Dragon tags decide; they call Jarvan or Shyvana a top laner.
  *
- * @param strict - When true, skip Strategy 3. Use for counter-pick logic where
- *                 a wrong enemy causes bad recommendations. Default false.
+ * Returns null rather than a doubtful opponent: a wrong one gives picks built on a handful of games.
  */
 export function findEnemyLaner(
 	session: ChampSelectSession,
 	myPosition: string,
-	strict = false,
+	shares: LaneShares = new Map(),
 ): { player: TeamMember; alias: string; name: string } | null {
 	if (!myPosition) return null;
 
@@ -34,7 +36,7 @@ export function findEnemyLaner(
 		}
 	}
 
-	// Strategy 2: Score-based lane inference
+	// Strategy 2: lane inference
 	// Pick the enemy whose champion best fits our lane, skipping enemies already
 	// assigned to a different position (they belong to another lane).
 	const myLane = ChampionStats.toLolalyticsLane(myPosition);
@@ -48,28 +50,15 @@ export function findEnemyLaner(
 		const champ = dataDragon.getChampionByKey(String(enemy.championId));
 		if (!champ) continue;
 
-		const score = championLaneScore(champ.tags, myLane);
+		const share = shares.get(champ.key)?.[myLane] ?? 0;
+		const score = shares.size > 0 ? (share >= MIN_LANE_SHARE ? share : 0) : championLaneScore(champ.tags, myLane);
 		if (score > bestScore) {
 			bestScore = score;
 			bestResult = { player: enemy, alias: ChampionStats.toLolalytics(champ.id), name: champ.name };
 		}
 	}
 
-	if (bestResult) return bestResult;
-
-	// Strategy 3: If only one enemy has picked so far, use them (early draft).
-	// Skipped in strict mode — single-picker fallback can return the wrong lane opponent.
-	if (!strict) {
-		const pickedEnemies = session.theirTeam.filter((p) => p.championId > 0);
-		if (pickedEnemies.length === 1) {
-			const champ = dataDragon.getChampionByKey(String(pickedEnemies[0].championId));
-			if (champ) {
-				return { player: pickedEnemies[0], alias: ChampionStats.toLolalytics(champ.id), name: champ.name };
-			}
-		}
-	}
-
-	return null;
+	return bestResult;
 }
 
 /**
