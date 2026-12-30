@@ -100,7 +100,7 @@ export class CompCheck extends SingletonAction {
 					.filter((k): k is string => k != null);
 			const allyKeys = toKeys(allData.allPlayers.filter((p) => p.team === me.team));
 			const enemyKeys = toKeys(allData.allPlayers.filter((p) => p.team !== me.team));
-			const needs = readEnemyNeeds(allData.allPlayers.filter((p) => p.team !== me.team));
+			const needs = readEnemyNeeds(me, allData.allPlayers.filter((p) => p.team !== me.team));
 			return this.render(allyKeys, enemyKeys, needs[0]);
 		}
 

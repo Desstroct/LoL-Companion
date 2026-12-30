@@ -27,7 +27,7 @@ import { suggest, placeItem, NEED_TAG, type Suggestion } from "../services/situa
 import { boughtAs, withoutExclusive, wrongStyle } from "../services/item-rules";
 import { itemLookups, readEnemyNeeds } from "../services/enemy-needs";
 import { championStats } from "../services/champion-stats";
-import { countItems, itemProgress, type ItemInfoOf } from "../services/item-progress";
+import { countItems, itemProgress, startedFirst, type ItemInfoOf } from "../services/item-progress";
 import { detectBuildStyle } from "../services/build-style";
 import { decideLane, laneMemory, toLane, LaneLog } from "../services/my-lane";
 
@@ -437,9 +437,11 @@ export class BestItem extends SingletonAction {
 				: { build: bootsAdapted, changed: false };
 			// Situational item against what the enemy team owns (can be switched off)
 			const situation = flagPref("situationalItems")
-				? planSituational(state.currentBuild, style, order.build, playerItemIds, enemies)
+				? planSituational(state.currentBuild, style, order.build, playerItemIds, me, enemies)
 				: null;
-			const build = situation ? situation.build : order.build;
+			const advised = situation ? situation.build : order.build;
+			const build = startedFirst(advised, ownedCounts, (id) => isItemOwned(id, playerItemIds), itemInfo);
+			const finishing = build !== advised;
 
 			// One log line whenever the way the build was decided changes: lets one game show which
 			// parts (path, safe reorder, situational swap) really fired
@@ -448,6 +450,7 @@ export class BestItem extends SingletonAction {
 				plan ? `path(${plan.steps.length} steps)` : state.currentBuild.paths ? "fixed(no plan)" : "fixed(no path data)",
 				`state=${this.gameState}`,
 				order.changed ? "safe" : null,
+				finishing ? "finish what is started" : null,
 				situation ? `situational=${situation.need}(${situation.who.join(",")}):${dataDragon.getItemName(situation.item)}` : null,
 			].filter(Boolean).join(" ");
 			if (decision !== this.lastDecision) {
@@ -718,12 +721,13 @@ function planSituational(
 	style: "ap" | "ad" | null,
 	base: number[],
 	playerItemIds: Set<number>,
+	me: GamePlayer,
 	enemies: GamePlayer[],
 ): (Suggestion & { build: number[] }) | null {
 	const data = current.paths;
 	if (!data) return null;
 
-	const pick = suggest(readEnemyNeeds(enemies), itemPopularity(data), [...playerItemIds], style, itemLookups);
+	const pick = suggest(readEnemyNeeds(me, enemies, style), itemPopularity(data), [...playerItemIds], style, itemLookups);
 	if (!pick) return null;
 
 	const placed = placeItem(base, pick.item, (id) => isItemOwned(id, playerItemIds), (id) => dataDragon.isBootsItem(id));

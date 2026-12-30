@@ -1,7 +1,7 @@
 import type { GamePlayer } from "../types/lol";
 import { getDamageType } from "./champion-stats";
 import { dataDragon } from "./data-dragon";
-import { detectNeeds, type DetectedNeed, type EnemyView, type Lookups } from "./situational";
+import { answers, detectNeeds, type DetectedNeed, type EnemyView, type Lookups } from "./situational";
 
 /** Data Dragon lookups for the situational logic. */
 export const itemLookups: Lookups = {
@@ -22,7 +22,17 @@ function toView(p: GamePlayer): EnemyView {
 	return { name: p.championName, champId: champ?.id ?? "", items, kills: p.scores.kills, deaths: p.scores.deaths, damage };
 }
 
-/** What the enemy team calls for right now (Best Item swaps an item for it, Comp Check names it). */
-export function readEnemyNeeds(enemies: GamePlayer[]): DetectedNeed[] {
-	return detectNeeds(enemies.map(toView), itemLookups);
+/**
+ * What the enemy team calls for right now, for this player (Best Item swaps an item for it, Comp Check names it).
+ * Penetration only for the damage the player deals, and none when that is unknown: Comp Check told a Swain to buy
+ * armor penetration against four armored enemies. Nothing either for what a finished item already answers.
+ */
+export function readEnemyNeeds(me: GamePlayer, enemies: GamePlayer[], style?: "ap" | "ad" | null): DetectedNeed[] {
+	const mine = toView(me);
+	const damage = style ?? mine.damage;
+	return detectNeeds(enemies.map(toView), itemLookups).filter(({ need }) => {
+		if (need === "armorpen" && damage !== "ad") return false;
+		if (need === "magicpen" && damage !== "ap") return false;
+		return !mine.items.some((id) => answers(need, id, itemLookups));
+	});
 }

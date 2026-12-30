@@ -13,14 +13,17 @@ export interface ItemInfo {
 
 export type ItemInfoOf = (id: number) => ItemInfo | null;
 
-/** The free boots of the Magical Footwear rune build into the same items as Boots. */
-const SLIGHTLY_MAGICAL_FOOTWEAR = 2422;
-const BOOTS = 1001;
+/**
+ * Items that build into the same ones as the part they come from, under another id: the free boots of the
+ * Magical Footwear rune, and a Seeker's Armguard once used (Shattered Armguard). Without this, a Zhonya's
+ * missing 450 gold was announced at 2000, and its first parts were asked for again (seen in a real game).
+ */
+const STANDS_FOR: Record<number, number> = { 2422: 1001, 2421: 2420 };
 
 export function countItems(items: { itemID: number; count?: number }[]): Map<number, number> {
 	const out = new Map<number, number>();
 	for (const i of items) {
-		const id = i.itemID === SLIGHTLY_MAGICAL_FOOTWEAR ? BOOTS : i.itemID;
+		const id = STANDS_FOR[i.itemID] ?? i.itemID;
 		out.set(id, (out.get(id) ?? 0) + (i.count || 1));
 	}
 	return out;
@@ -56,4 +59,25 @@ export function itemProgress(target: number, owned: Map<number, number>, gold: n
 		.filter((m) => m.purchasable && m.cost > 0 && m.cost <= gold)
 		.sort((a, b) => b.total - a.total)[0];
 	return { remaining, component: best ? { id: best.id, cost: best.cost } : null };
+}
+
+/** Share of an item's price already in the inventory from which the player is clearly building it. */
+const STARTED_SHARE = 0.5;
+
+/**
+ * Finish what is started: the item of the build whose parts are mostly bought comes first. The plan only
+ * knows finished items, so it asked for the first part of another item over a Liandry's 800 gold away.
+ * With parts that serve several items (Needlessly Large Rod), the order of the plan decides.
+ */
+export function startedFirst(build: number[], owned: Map<number, number>, isOwned: (id: number) => boolean, infoOf: ItemInfoOf): number[] {
+	const share = (id: number): number => {
+		const total = infoOf(id)?.total ?? 0;
+		return total > 0 ? 1 - itemProgress(id, owned, 0, infoOf).remaining / total : 0;
+	};
+	const left = build.filter((id) => !isOwned(id));
+	const best = left.reduce<number | null>((b, id) => (share(id) >= STARTED_SHARE && (b === null || share(id) > share(b)) ? id : b), null);
+	if (best === null || best === left[0]) return build;
+	const out = build.filter((id) => id !== best);
+	out.splice(out.indexOf(left[0]), 0, best);
+	return out;
 }
